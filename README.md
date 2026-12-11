@@ -17,15 +17,13 @@ It is a standalone package: zynthian-ui is not modified.
 ### As a Zynthian package
 
 `package/Plugins/Slicer` is a [zynthian-packages](https://github.com/zynthian/zynthian-packages) entry.
-Its script builds the plugin on the device:
+Its script uses the catalog's library: it downloads the CI-built `slicer-lv2-<arch>.tar.gz` from this
+repository's releases into `zynthian-plugins/lv2` and enables the plugin in the engine list — nothing
+is compiled on the device. Restart the Zynthian UI: it appears in **MIDI Synth › Synth** as *Slicer*.
+(The category comes from the plugin's LV2 class; the catalog script has no say in it.)
 
-```sh
-bash package/Plugins/Slicer/Slicer.sh install
-```
-
-Then restart the Zynthian UI. The plugin appears in **MIDI Synth › Sampler** as *Slicer*.
-
-`Slicer.sh uninstall` removes the plugin and the widget (your slice maps and SFZ exports are kept).
+`Slicer.sh uninstall` removes the bundle (your slice maps and SFZ exports are kept). To try the entry
+before it is merged into the catalog, follow the testing recipe in the zynthian-packages README.
 
 ### By hand
 
@@ -128,7 +126,7 @@ src/            Plugin (C): plugin.c (LV2 + threads), dsp.c (voices), model.c (s
                 sample.c (loading + peaks), export.c (SFZ)
 slicer.lv2/     LV2 bundle: manifest.ttl (plugin + zyngui:widget UI), slicer.ttl (plugin),
                 zynthian_widget_slicer.py (widget), zynthian_widget_slicer.html (help)
-package/        zynthian-packages entry and engine registration helper
+package/        zynthian-packages entry (catalog library script + info.yml)
 tests/          Tests
 ```
 
