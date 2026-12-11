@@ -132,5 +132,6 @@ tests/          Tests
 
 ## License
 
-GPL-2.0-or-later, like zynthian-ui. Sample loading and the voice engine are based on zynthian-ui's
-zynclippy library by Brian Walton and Fernando Moyano.
+GPL-3.0-or-later; LICENSE.txt has the full text. Sample loading and the voice engine are based on
+zynthian-ui's zynclippy library by Brian Walton and Fernando Moyano; its GPL-2.0-or-later terms
+permit distributing derived work under this later version.

@@ -148,7 +148,7 @@ slicer:export_sfz a lv2:Parameter ;
 <https://github.com/xjaner/zynthian-slicer>
 	a lv2:Plugin , lv2:InstrumentPlugin ;
 	doap:name "Slicer" ;
-	doap:license <http://opensource.org/licenses/GPL-2.0> ;
+	doap:license <http://opensource.org/licenses/GPL-3.0> ;
 	doap:maintainer [ doap:name "Zynthian Slicer contributors" ] ;
 	rdfs:comment "Splits an audio sample into slices played by consecutive MIDI notes. Slices by beats, an even grid or detected transients, with hand editing, and exports SFZ for sfizz." ;
 	lv2:minorVersion 1 ;
