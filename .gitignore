@@ -1,4 +1,5 @@
 build/
+dist/
 slicer.lv2/slicer.so
 __pycache__/
 *.pyc

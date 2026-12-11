@@ -232,7 +232,7 @@ static void test_dsp(void) {
     static float data[8000];
     for (int i = 0; i < 8000; i++)
         data[i] = 0.5f;
-    Sample sample = {8000, 8000, 1, {data, data}};
+    Sample sample = {8000, 8000, 1, {data, data}, NULL};
     SliceTable table = {.count = 2, .source_frames = 8000, .base_note = 36};
     table.slices[0] = (SliceDef){0, 4000, PLAY_ONE_SHOT};
     table.slices[1] = (SliceDef){4000, 8000, PLAY_GATE};

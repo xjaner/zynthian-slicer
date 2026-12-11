@@ -1,0 +1,41 @@
+<h1>Slicer</h1>
+
+<p>Splits an audio sample into slices played by consecutive MIDI notes. Slice
+n plays on note <em>base note + n</em>.</p>
+
+<h2>Widget</h2>
+
+<p>The waveform of the loaded sample with its slices: a numbered marker at
+each slice start (its MIDI note), the selected slice's edges highlighted, a
+shade over the slice that is playing and a playhead line. Tap a slice to
+select it and audition it as a held key; release to stop it (gate and loop
+slices keep playing until released).</p>
+
+<h2>Pages</h2>
+
+<ul>
+  <li><strong>Sample</strong>: sample (audio file), gain (dB), tune (&plusmn;24
+  semitones, pitch and speed together), base note.</li>
+  <li><strong>Slice</strong>: slice mode (beats / grid / transient / manual),
+  grid slices, beats, slices per beat.</li>
+  <li><strong>Detect</strong>: threshold, minimum gap, detect (slice again,
+  discarding hand edits).</li>
+  <li><strong>Edit</strong>: slice, start, end (tenths of a percent of the
+  sample), play mode (one-shot, gate, loop).</li>
+  <li><strong>View</strong>: zoom of the waveform, polyphony.</li>
+  <li><strong>Export</strong>: export SFZ, an instrument for sfizz with one
+  region per slice.</li>
+</ul>
+
+<h2>Tips</h2>
+
+<ul>
+  <li>Changing the slicing settings re-slices the sample until you edit a
+  slice by hand. After that the edits are kept: press <strong>detect</strong>
+  to slice again, or use slice mode <strong>manual</strong> to never
+  re-slice.</li>
+  <li>Slices stay contiguous: moving a start also moves the previous slice's
+  end, and the last slice always runs to the end of the sample.</li>
+  <li>Hand edits are saved with Zynthian snapshots and restored with them.</li>
+  <li>Note 0 (and <em>All notes off</em>) stops every voice.</li>
+</ul>

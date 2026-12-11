@@ -1,7 +1,16 @@
-@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ui:    <http://lv2plug.in/ns/extensions/ui#> .
+@prefix zyngui: <http://zynthian.org/ns/lv2/zyngui#> .
 
 <https://github.com/xjaner/zynthian-slicer>
 	a lv2:Plugin ;
 	lv2:binary <slicer.so> ;
-	rdfs:seeAlso <slicer.ttl> .
+	rdfs:seeAlso <slicer.ttl> ;
+	ui:ui <https://github.com/xjaner/zynthian-slicer#zyngui> .
+
+<https://github.com/xjaner/zynthian-slicer#zyngui>
+	a zyngui:widget ;
+	ui:binary <zynthian_widget_slicer.py> ;
+	zyngui:apiVersion 1 ;
+	zyngui:help <zynthian_widget_slicer.html> .

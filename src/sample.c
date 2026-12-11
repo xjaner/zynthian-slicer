@@ -34,7 +34,46 @@ void sample_free(Sample* sample) {
     free(sample->data[0]);
     if (sample->data[1] != sample->data[0])
         free(sample->data[1]);
+    if (sample->peaks) {
+        free(sample->peaks->data);
+        free(sample->peaks);
+    }
     free(sample);
+}
+
+/* Min/max peaks of the source data, for the widget's waveform: one pair per
+   block of stride frames, over the first channels channels. */
+static Peaks* compute_peaks(const float* interleaved, uint32_t frames, int channels) {
+    Peaks* peaks = calloc(1, sizeof(Peaks));
+    if (!peaks)
+        return NULL;
+    peaks->channels = channels < 2 ? 1 : 2;
+    peaks->stride = (frames + PEAKS_MAX - 1) / PEAKS_MAX;
+    peaks->count = (frames + peaks->stride - 1) / peaks->stride;
+    peaks->data = malloc((size_t)peaks->count * peaks->channels * 2 * sizeof(float));
+    if (!peaks->data) {
+        free(peaks);
+        return NULL;
+    }
+    float* out = peaks->data;
+    for (uint32_t i = 0; i < peaks->count; i++) {
+        uint32_t start = i * peaks->stride;
+        uint32_t end = frames - start < peaks->stride ? frames : start + peaks->stride;
+        for (int ch = 0; ch < peaks->channels; ch++) {
+            float lo = 0.0f, hi = 0.0f;
+            const float* p = interleaved + (size_t)start * channels + ch;
+            const float* last = interleaved + (size_t)end * channels;
+            for (; p < last; p += channels) {
+                if (*p < lo)
+                    lo = *p;
+                if (*p > hi)
+                    hi = *p;
+            }
+            *out++ = lo;
+            *out++ = hi;
+        }
+    }
+    return peaks;
 }
 
 void envelope_free(Envelope* envelope) {
@@ -126,6 +165,9 @@ int sample_load(const char* path, double host_rate, Sample** out_sample, Envelop
     }
     sample->source_frames = frames;
     sample->channels = channels < 2 ? 1 : 2;
+    sample->peaks = compute_peaks(data_in, frames, channels);
+    if (!sample->peaks)
+        goto fail;
 
     // Deinterleave up to two channels
     for (int ch = 0; ch < sample->channels; ch++) {

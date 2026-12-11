@@ -18,6 +18,10 @@
  *    slices for the Zynthian widget, rewritten after every change. The widget
  *    finds it through the instance_id output port and re-reads it when
  *    live_version changes.
+ *  - Peaks file /tmp/zynthian-slicer-<instance_id>.peaks: the sample's
+ *    waveform (min/max pairs), written once per loaded sample, before the
+ *    live file that announces it. The widget draws its waveform from this,
+ *    so it never reads the audio itself.
  *  - Saved slice maps $ZYNTHIAN_MY_DATA_DIR/slicer/<hash>.slices: hand-edited
  *    slices, named by content. Their path is reported through the slice_map
  *    property, so Zynthian snapshots restore them.
@@ -257,6 +261,7 @@ typedef struct {
     Model* model;
     uint32_t instance_id;
     char live_path[SLICER_PATH_MAX];
+    char peaks_path[SLICER_PATH_MAX];
     char maps_dir[SLICER_PATH_MAX];
     char sfz_dir[SLICER_PATH_MAX];
     char map_path[SLICER_PATH_MAX]; // Slice map file matching the model, or ""
@@ -592,6 +597,8 @@ static LV2_Handle instantiate(const LV2_Descriptor* descriptor, double rate,
         if (access(self->live_path, F_OK) != 0)
             break;
     }
+    snprintf(self->peaks_path, sizeof(self->peaks_path), "%s/zynthian-slicer-%u.peaks",
+             live_dir(), self->instance_id);
     return self;
 }
 
@@ -751,6 +758,7 @@ static void cleanup(LV2_Handle instance) {
     sample_free(self->sample);
     free(self->table);
     unlink(self->live_path);
+    unlink(self->peaks_path);
     model_free(self->model);
     free(self->model);
     free(self->text);
@@ -779,6 +787,30 @@ static void write_live_file(Slicer* self) {
     size_t len = slicemap_format(self->model, 1, self->text, self->text_size);
     if (!len || write_file_atomic(self->live_path, self->text, len))
         lv2_log_warning(&self->logger, "Slicer: can't write %s\n", self->live_path);
+}
+
+/* Write the sample's peaks for the widget's waveform, atomically. The header
+   is little-endian, like the floats. Written before the live file that names
+   the new sample, so the widget never reads a half-written waveform. */
+static void write_peaks_file(Slicer* self, const Sample* sample) {
+    const Peaks* peaks = sample->peaks;
+    if (!peaks || !peaks->count)
+        return;
+    size_t data_len = (size_t)peaks->count * peaks->channels * 2 * sizeof(float);
+    char* buf = malloc(16 + data_len);
+    if (!buf)
+        return;
+    uint32_t magic = PEAKS_MAGIC;
+    uint16_t version = 1;
+    memcpy(buf, &magic, 4);
+    memcpy(buf + 4, &version, 2);
+    memcpy(buf + 6, &peaks->channels, 2);
+    memcpy(buf + 8, &peaks->stride, 4);
+    memcpy(buf + 12, &peaks->count, 4);
+    memcpy(buf + 16, peaks->data, data_len);
+    if (write_file_atomic(self->peaks_path, buf, 16 + data_len))
+        lv2_log_warning(&self->logger, "Slicer: can't write %s\n", self->peaks_path);
+    free(buf);
 }
 
 /* Save hand-edited slices as a slice map named by content. Returns its path
@@ -849,12 +881,14 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
         case JOB_LOAD_SAMPLE:
             if (!job.path[0]) {
                 model_clear_sample(model);
+                unlink(self->peaks_path);
                 res->clear_sample = 1;
                 slices_changed = 1;
             } else {
                 Envelope envelope;
                 if (sample_load(job.path, self->rate, &res->sample, &envelope) == 0) {
                     model_set_sample(model, job.path, res->sample->source_frames, &envelope);
+                    write_peaks_file(self, res->sample);
                     slices_changed = 1;
                 } else {
                     lv2_log_error(&self->logger, "Slicer: can't load sample %s\n", job.path);

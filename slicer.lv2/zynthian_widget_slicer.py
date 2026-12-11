@@ -10,13 +10,18 @@
 # notes), the selected slice, the slices that are playing and the playhead.
 # Tap a slice to select and audition it.
 #
-# Install as zyngui/widgets_user/zynthian_widget_slicer.py: Zynthian loads it
-# for the LV2 plugin named "Slicer".
+# It is part of the plugin's LV2 bundle: its manifest.ttl declares it as a
+# zyngui:widget UI, so Zynthian finds it through lilv, like any other UI.
 #
-# The plugin reports its slices through a "live" slice file,
-# /tmp/zynthian-slicer-<instance_id>.slices, rewritten whenever they change.
-# The instance_id and live_version output ports (monitors) tell the widget
-# which file to read and when.
+# The plugin publishes everything the widget shows through LV2 monitors and
+# two small files that its worker thread rewrites in the background:
+#  - the live slice file /tmp/zynthian-slicer-<instance_id>.slices: the
+#    current slices, after every change. The instance_id and live_version
+#    monitors tell the widget which file to read and when.
+#  - the peaks file /tmp/zynthian-slicer-<instance_id>.peaks: the waveform as
+#    min/max pairs, written once per loaded sample, before the live file that
+#    names it. The widget draws its waveform from this, so no audio is read
+#    here and nothing runs outside the host's refresh cycle.
 #
 # ******************************************************************************
 #
@@ -35,9 +40,11 @@
 # ******************************************************************************
 
 import os
+import sys
 import logging
+import struct
+from array import array
 from math import pow
-from threading import Thread
 from os.path import basename
 
 from zyngine.zynthian_signal_manager import zynsigman
@@ -49,6 +56,8 @@ LIVE_DIR = os.environ.get("ZYNTHIAN_SLICER_LIVE_DIR") or "/tmp"
 ACTIVE_PORTS = 6    # active_0 .. active_5
 ACTIVE_BITS = 24    # Slices per active_N port
 DEFAULT_BASE_NOTE = 36
+PEAKS_MAGIC = 0x4B50535A     # "ZSPK", as the plugin writes it (little-endian)
+PEAKS_HEADER = 16            # magic, version, channels, stride, count
 
 
 # ------------------------------------------------------------------------------
@@ -59,10 +68,40 @@ def live_path(instance_id):
     return os.path.join(LIVE_DIR, f"zynthian-slicer-{int(instance_id)}.slices")
 
 
+def peaks_path(instance_id):
+    return os.path.join(LIVE_DIR, f"zynthian-slicer-{int(instance_id)}.peaks")
+
+
+def read_peaks(instance_id):
+    """Read the peaks file the plugin published, or None if it isn't usable.
+
+    Returns (channels, stride, count, floats): one min/max pair per stride
+    source frames, interleaved pair, channel, min, max.
+    """
+    try:
+        with open(peaks_path(instance_id), "rb") as fh:
+            header = fh.read(PEAKS_HEADER)
+            if len(header) < PEAKS_HEADER:
+                return None
+            magic, version, channels, stride, count = struct.unpack("<IHHII", header)
+            if magic != PEAKS_MAGIC or version != 1:
+                return None
+            if not 1 <= channels <= 2 or stride < 1 or count < 1:
+                return None
+            data = array("f")
+            data.fromfile(fh, count * channels * 2)   # EOFError if truncated
+    except (OSError, EOFError):
+        return None
+    if sys.byteorder != "little":
+        data.byteswap()
+    return channels, stride, count, data
+
+
 def parse_live(text):
     """Parse a slice file. Returns a dict, or None if it isn't valid."""
     info = {"sample": "", "frames": 0, "manual": False, "selected": 0,
-            "base_note": DEFAULT_BASE_NOTE, "export": "", "export_error": "", "slices": []}
+            "base_note": DEFAULT_BASE_NOTE, "samplerate": 0, "export": "",
+            "export_error": "", "slices": []}
     version = None
     for line in text.splitlines():
         if line.startswith("#") or "=" not in line:
@@ -73,7 +112,7 @@ def parse_live(text):
                 version = int(value)
             elif key in ("sample", "export", "export_error"):
                 info[key] = value
-            elif key in ("frames", "selected", "base_note"):
+            elif key in ("frames", "selected", "base_note", "samplerate"):
                 info[key] = int(value)
             elif key == "manual":
                 info["manual"] = value.strip() == "1"
@@ -156,6 +195,9 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         super().__init__(parent)
         self.live = None            # Parsed live slice file
         self.live_key = None        # (instance_id, live_version) of self.live
+        self.instance_id = 0        # Plugin instance the live file belongs to
+        self.peaks = None           # (channels, stride, count, floats), or None
+        self.peaks_sample = None    # Sample path the peaks were read for
         self.export_count = None
         self.signature = None       # What the markers were last drawn for
         self.auditioning = False
@@ -188,6 +230,7 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         instance_id = int(monitors.get("instance_id", 0) or 0)
         if not instance_id:
             return
+        self.instance_id = instance_id
         key = (instance_id, monitors.get("live_version"))
         if key != self.live_key:
             try:
@@ -210,6 +253,35 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         else:
             message = f"SFZ exported: {basename(self.live['export'])}"
         zynsigman.send_queued(zynsigman.S_GUI, zynsigman.SS_GUI_SHOW_MESSAGE, message=message)
+
+    def load_peaks(self):
+        """Read the waveform peaks the plugin published for the loaded sample.
+
+        Called from the refresh cycle: the plugin's worker did the heavy work
+        on the audio, so this only reads a small file, and only for the
+        sample the plugin actually loaded.
+        """
+        self.loading = True
+        try:
+            self.peaks = None
+            self.channels = 0
+            self.frames = 0
+            self.samplerate = None
+            live = self.live
+            if live and live["sample"] == self.fpath and live["frames"] and self.instance_id:
+                peaks = read_peaks(self.instance_id)
+                if peaks:
+                    self.peaks = peaks
+                    self.peaks_sample = live["sample"]
+                    self.channels = peaks[0]
+                    self.frames = live["frames"]
+                    self.samplerate = live["samplerate"] or None
+                    self.offset = 0
+                    self.refresh_waveform = True
+                    return
+            self.info_text_var.set("Loading...")
+        finally:
+            self.loading = False
 
     def _slices(self):
         live = self.live
@@ -272,6 +344,8 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
             if self.fpath:
                 self.fpath = ""
                 self.fname = ""
+                self.peaks = None
+                self.peaks_sample = None
                 self.channels = 0
                 self.frames = 0
                 self.samplerate = None
@@ -280,16 +354,31 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
             self.info_text_var.set("No sample")
             return
         if fpath != self.fpath:
-            # Load the waveform in the background
+            # The plugin loads it in its worker: wait for the live file to
+            # name the new sample (its peaks file is written just before).
             self.fpath = fpath
             self.fname = basename(fpath)
             self.signature = None
-            Thread(target=self.load_file, name="load_waveform", daemon=True).start()
-            return
-        if not self.widget_canvas.init_channels(self.channels):
+            self.peaks = None
+            self.peaks_sample = None
+            self.channels = 0
+            self.frames = 0
+            self.samplerate = None
+            self.live = None
+            self.live_key = None
+            self.widget_canvas.init_channels(0)
+            self.widget_canvas.clear()
+            self.info_text_var.set("Loading...")
             return
 
         self._update_live()
+        if self.live and self.live["sample"] != self.peaks_sample:
+            self.load_peaks()
+            if not self.peaks:
+                return  # The plugin is still loading the sample
+        if not self.widget_canvas.init_channels(self.channels):
+            return
+
         slices = self._slices()
         selected = self._selected()
         monitors = self.monitors or {}
@@ -367,5 +456,49 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         if self.first_update:
             self.refresh_waveform = True
             self.first_update = False
+
+    def draw_waveform(self, start, length, vzoom=1.0):
+        """Draw a window of the waveform from the plugin's peaks."""
+        if not self.peaks:
+            self.info_text_var.set("No data!")
+            return False
+        channels, stride, count, data = self.peaks
+        length = min(self.frames, length)
+
+        self.waveform_height = self.widget_canvas.winfo_height()
+        y0 = self.waveform_height // channels if channels else self.waveform_height
+        y_offsets = [y0 * (i + 0.5) for i in range(channels)]
+        y0 = int(vzoom * y0 / 2)
+
+        frames_per_pixel = max(1, length // self.width)
+        start = min(start, self.frames - length)
+        # Align the start to whole pixels, like the base widget, to avoid flicker
+        start = (start // frames_per_pixel) * frames_per_pixel
+
+        step = 2 * channels  # Distance between the mins of consecutive pairs
+        ydata = [0.0] * (2 * channels * self.width)
+        pos = 0
+        for x in range(self.width):
+            frame1 = start + x * frames_per_pixel
+            frame2 = min(self.frames, frame1 + frames_per_pixel)
+            i1 = frame1 // stride
+            i2 = max(i1 + 1, min(count, (frame2 + stride - 1) // stride))
+            for chan in range(channels):
+                first = (i1 * channels + chan) * 2
+                last = ((i2 - 1) * channels + chan) * 2
+                lo = min(data[first:last + 1:step])
+                hi = max(data[first + 1:last + 2:step])
+                ymin = y_offsets[chan] + lo * y0
+                ymax = y_offsets[chan] + hi * y0
+                if hi == 0:
+                    ydata[pos] = ymax
+                    ydata[pos + 1] = ymin
+                else:
+                    ydata[pos] = ymin
+                    ydata[pos + 1] = ymax
+                pos += 2
+
+        self.widget_canvas.set_wave_data(ydata)
+        return True
 
 # ******************************************************************************

@@ -36,8 +36,10 @@ make
 make install LV2DIR=/zynthian/zynthian-plugins/lv2
 ```
 
-`make install` also copies the widget to `$ZYNTHIAN_UI_DIR/zyngui/widgets_user/zynthian_widget_slicer.py`,
-where Zynthian looks for widgets of LV2 plugins (by plugin name). Then search for new plugins in
+`make install` copies the complete bundle to the LV2 folder: the plugin, its widget and the
+widget's help page. The widget is declared in the bundle (`zyngui:widget` in `manifest.ttl`),
+so Zynthian finds it by itself — no files are installed outside the bundle. This needs a
+Zynthian with `zyngui:widget` support (Tomita or newer); then search for new plugins in
 webconf (or reinstall the engine list) and restart the UI.
 
 ## Controls
@@ -75,6 +77,10 @@ The plugin owns all the logic, so the control pages work whether or not the widg
 - **Live slice file** `/tmp/zynthian-slicer-<id>.slices`: the current slices, rewritten after each change.
   The widget finds it through the `instance_id` monitor and re-reads it when `live_version` changes.
   Playing slices and the playhead come from the `active_*` and `playhead` monitors.
+- **Peaks file** `/tmp/zynthian-slicer-<id>.peaks`: the sample's waveform as min/max pairs, written by
+  the worker once per loaded sample (before the live file that announces it). The widget draws its
+  waveform from this and never reads audio itself, so it has no file decoding and no thread of its
+  own: everything happens in the host's refresh cycle.
 - **Saved slice maps** `zynthian-my-data/slicer/<hash>.slices`: hand-edited slices, named by content and
   saved one second after the edits settle. Their path is the hidden `slice_map` property, so snapshots
   store it and restore the edits. For half a second after a sample or slice map arrives, slice edits
@@ -114,9 +120,9 @@ They need Python 3 with numpy, soundfile and rdflib, which Zynthian has.
 
 ```
 src/            Plugin (C): plugin.c (LV2 + threads), dsp.c (voices), model.c (slicing),
-                sample.c (loading), export.c (SFZ)
-slicer.lv2/     LV2 bundle description (manifest.ttl, slicer.ttl)
-widget/         Zynthian UI widget
+                sample.c (loading + peaks), export.c (SFZ)
+slicer.lv2/     LV2 bundle: manifest.ttl (plugin + zyngui:widget UI), slicer.ttl (plugin),
+                zynthian_widget_slicer.py (widget), zynthian_widget_slicer.html (help)
 package/        zynthian-packages entry and engine registration helper
 tests/          Tests
 ```

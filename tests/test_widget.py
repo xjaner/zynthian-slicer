@@ -2,15 +2,18 @@
 """Tests for the Slicer widget without Zynthian.
 
 The Zynthian GUI modules are replaced by small fakes, so this checks the
-widget's own logic: reading the live slice file, markers, selection by touch,
-audition and export messages.
+widget's own logic: reading the live slice file and the plugin's peaks file,
+drawing the waveform, markers, selection by touch, audition and export
+messages.
 """
 
 import os
 import sys
 import types
+import struct
 import tempfile
 import unittest
+from array import array
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVE_DIR = tempfile.mkdtemp(prefix="slicer-widget-")
@@ -73,6 +76,9 @@ def install_fakes():
                 return True
             return record
 
+        def winfo_height(self):
+            return 100
+
     class zynthian_widget_audio_file(zynthian_widget_base):
         ENG_NONE = 0
 
@@ -84,6 +90,8 @@ def install_fakes():
             self.frames = 0
             self.channels = 0
             self.samplerate = None
+            self.wave_data = None
+            self.waveform_height = 1
             self.loading = False
             self.refreshing = False
             self.refresh_waveform = False
@@ -96,18 +104,6 @@ def install_fakes():
             self.bmarker_color2 = (0.5, 0.5, 0.5)
             self.font_info = types.SimpleNamespace(measure=lambda s: 8)
             self.info_text_var = types.SimpleNamespace(value="", set=lambda v: setattr(self, "info", v))
-            self.drawn = None
-
-        def load_file(self):
-            # Pretend to read the file (the real one uses soundfile)
-            self.frames = 96000
-            self.channels = 2
-            self.samplerate = 48000
-            self.refresh_waveform = True
-
-        def draw_waveform(self, start, length, vzoom=1.0):
-            self.drawn = (start, length, vzoom)
-            return True
 
         @staticmethod
         def format_time(time):
@@ -130,8 +126,37 @@ def install_fakes():
 
 
 install_fakes()
-sys.path.insert(0, os.path.join(HERE, "..", "widget"))
+sys.path.insert(0, os.path.join(HERE, "..", "slicer.lv2"))
 import zynthian_widget_slicer as w  # noqa: E402
+
+
+# ------------------------------------------------------------------------------
+# Peaks file fixtures: (channel 0 min, max, channel 1 min, max) per pair
+# ------------------------------------------------------------------------------
+
+PEAK_PAIRS = [
+    (-0.5, 0.5, -0.1, 0.1),
+    (-1.0, 1.0, -0.1, 0.1),
+    (-0.25, 0.25, -0.1, 0.1),
+    (-0.75, 0.75, -0.1, 0.1),
+]
+
+
+def peaks_bytes(pairs=PEAK_PAIRS, channels=2, stride=24000, magic=None, version=1, count=None):
+    if count is None:
+        count = len(pairs)
+    header = struct.pack("<IHHII",
+                         w.PEAKS_MAGIC if magic is None else magic,
+                         version, channels, stride, count)
+    values = []
+    for pair in pairs:
+        values.extend(pair)
+    return header + array("f", values).tobytes()
+
+
+def write_peaks_file(instance_id, blob):
+    with open(w.peaks_path(instance_id), "wb") as fh:
+        fh.write(blob)
 
 
 class Ctrl:
@@ -151,6 +176,7 @@ frames=96000
 manual=1
 selected=1
 base_note=36
+samplerate=48000
 slice=0 24000 gate
 slice=24000 48000 loop
 slice=48000 72000 one-shot
@@ -166,9 +192,26 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(info["frames"], 96000)
         self.assertTrue(info["manual"])
         self.assertEqual(info["selected"], 1)
+        self.assertEqual(info["samplerate"], 48000)
         self.assertEqual(info["slices"][1], (24000, 48000, "loop"))
         self.assertIsNone(w.parse_live("version=2\n"))
         self.assertEqual(w.parse_live("version=1\nsample=/a=b.wav\nslice=bad\n")["sample"], "/a=b.wav")
+
+    def test_paths(self):
+        self.assertTrue(w.live_path(42).endswith("zynthian-slicer-42.slices"))
+        self.assertTrue(w.peaks_path(42).endswith("zynthian-slicer-42.peaks"))
+
+    def test_read_peaks(self):
+        write_peaks_file(7, peaks_bytes())
+        self.assertEqual(w.read_peaks(7)[:3], (2, 24000, 4))
+        self.assertEqual(len(w.read_peaks(7)[3]), 16)
+        self.assertIsNone(w.read_peaks(8))  # No file
+        write_peaks_file(9, peaks_bytes(magic=0))
+        self.assertIsNone(w.read_peaks(9))  # Wrong magic
+        write_peaks_file(10, peaks_bytes(version=2))
+        self.assertIsNone(w.read_peaks(10))  # Unknown version
+        write_peaks_file(11, peaks_bytes()[:20])  # Truncated data
+        self.assertIsNone(w.read_peaks(11))
 
     def test_active_slices(self):
         self.assertEqual(w.active_slices({"active_0": 5.0, "active_1": 1.0}), {0, 2, 24})
@@ -212,40 +255,54 @@ class WidgetTests(unittest.TestCase):
         self.widget.set_processor(self.processor)
         with open(w.live_path(42), "w") as fh:
             fh.write(LIVE)
+        write_peaks_file(42, peaks_bytes())
         self.widget.monitors = {"instance_id": 42.0, "live_version": 1.0, "export_count": 0.0,
                                 "playhead": -1.0}
+        self.canvas = self.widget.widget_canvas
 
     def refresh(self):
         self.widget.refresh_gui()
 
-    def test_refresh_draws_slices(self):
-        self.refresh()                      # Starts loading the waveform
-        self.widget.load_file()             # (normally a thread)
+    def load(self):
+        """Two refreshes: accept the sample, then read the live file and peaks."""
         self.refresh()
-        canvas = self.widget.widget_canvas
-        self.assertEqual(self.widget.drawn, (0, 96000, 1.0))
-        xs, colors = canvas.calls["set_beat_markers"]
+        self.refresh()
+        self.assertTrue(self.widget.peaks)
+
+    def test_refresh_draws_slices(self):
+        self.load()
+        # The waveform is drawn from the plugin's peaks, channel by channel
+        wave = self.canvas.calls["set_wave_data"][0]
+        self.assertEqual(len(wave), 2 * 2 * 400)
+        self.assertAlmostEqual(wave[0], 12.5, places=4)   # x 0, ch 0: min -0.5
+        self.assertAlmostEqual(wave[1], 37.5, places=4)
+        self.assertAlmostEqual(wave[2], 72.5, places=4)   # x 0, ch 1: min -0.1
+        self.assertAlmostEqual(wave[3], 77.5, places=4)
+        self.assertAlmostEqual(wave[4 * 250], 18.75, places=4)   # x 250: pair 2
+        self.assertAlmostEqual(wave[4 * 250 + 1], 31.25, places=4)
+        # Slice markers
+        xs, colors = self.canvas.calls["set_beat_markers"]
         self.assertEqual(xs[:2], [100.0, 200.0])          # Selected slice edges first
-        self.assertEqual(canvas.calls["set_marker_numbers"], ([0.0, 100.0, 200.0, 300.0], 36))
-        self.assertEqual(canvas.calls["set_cursor_pos"], (-100,))
+        self.assertEqual(self.canvas.calls["set_marker_numbers"], ([0.0, 100.0, 200.0, 300.0], 36))
+        self.assertEqual(self.canvas.calls["set_cursor_pos"], (-100,))
         self.assertEqual(self.widget.info, "loop.wav [2/4 loop]")
 
         # A playing slice: cursor and shading
         self.widget.monitors.update({"playhead": 0.6, "active_0": 4.0})
         self.refresh()
-        self.assertAlmostEqual(canvas.calls["set_cursor_pos"][0], 240.0)
-        self.assertEqual(canvas.calls["set_loop_markers"], (200.0, 300.0))
+        self.assertAlmostEqual(self.canvas.calls["set_cursor_pos"][0], 240.0)
+        self.assertEqual(self.canvas.calls["set_loop_markers"], (200.0, 300.0))
 
-        # Zoom x4 centres on the selected slice
+        # Zoom x4 centres on the selected slice and redraws from the peaks
         self.ctrls["zoom"].value = 4
         self.refresh()
         self.assertEqual(self.widget.offset, 24000)
-        self.assertEqual(self.widget.drawn, (24000, 24000, 1.0))
+        wave = self.canvas.calls["set_wave_data"][0]
+        self.assertAlmostEqual(wave[0], 0.0, places=4)    # x 0 shows pair 1: min -1.0
+        self.assertAlmostEqual(wave[1], 50.0, places=4)
 
     def test_new_live_version_is_read(self):
-        self.refresh()
-        self.widget.load_file()
-        self.refresh()
+        self.load()
         with open(w.live_path(42), "w") as fh:
             fh.write(LIVE.replace("selected=1", "selected=3"))
         self.refresh()
@@ -253,18 +310,34 @@ class WidgetTests(unittest.TestCase):
         self.widget.monitors["live_version"] = 2.0
         self.refresh()
         self.assertEqual(self.widget._selected(), 3)
+        # Same sample: the peaks are not re-read
+        self.assertEqual(self.widget.peaks_sample, "/data/loop.wav")
+        self.assertTrue(self.widget.peaks)
 
     def test_slices_of_another_sample_are_hidden(self):
+        self.load()
         self.ctrls["sample"].value = "/data/other.wav"
         self.refresh()
-        self.widget.load_file()
-        self.refresh()
         self.assertEqual(self.widget._slices(), [])
+        self.assertIsNone(self.widget.peaks)
+        self.assertEqual(self.widget.info, "Loading...")
+        # The live file still describes loop.wav: no waveform for other.wav
+        self.refresh()
+        self.assertIsNone(self.widget.peaks)
+
+    def test_peaks_are_reloaded_when_the_sample_comes_back(self):
+        self.load()
+        # Switch away and back before the plugin reports anything new
+        self.ctrls["sample"].value = "/data/other.wav"
+        self.refresh()
+        self.ctrls["sample"].value = "/data/loop.wav"
+        self.refresh()
+        self.refresh()
+        self.assertTrue(self.widget.peaks)
+        self.assertEqual(self.widget.frames, 96000)
 
     def test_touch_selects_and_auditions(self):
-        self.refresh()
-        self.widget.load_file()
-        self.refresh()
+        self.load()
         self.widget.on_canvas_press(types.SimpleNamespace(x=250))
         self.assertEqual(self.ctrls["slice"].sent, [2])
         self.assertEqual(self.ctrls["audition"].sent, [3])
@@ -272,9 +345,7 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(self.ctrls["audition"].sent, [3, 0])
 
     def test_export_message(self):
-        self.refresh()
-        self.widget.load_file()
-        self.refresh()
+        self.load()
         self.assertEqual(messages, [])  # The first count seen isn't an export
         with open(w.live_path(42), "w") as fh:
             fh.write(LIVE + "export=/sfz/loop/loop.sfz\n")

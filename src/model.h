@@ -152,7 +152,8 @@ void model_fill_table(const Model* model, SliceTable* table);
 // ----------------------------------------------------------------------------
 
 /** @brief  Format the model as slice map text
-    @param  live 1 to add display-only fields (selection, base note, export)
+    @param  live 1 to add display-only fields (selection, base note,
+                 samplerate, export)
     @retval Length of the text, or 0 if it doesn't fit
 */
 size_t slicemap_format(const Model* model, int live, char* buf, size_t size);

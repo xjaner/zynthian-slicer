@@ -27,7 +27,10 @@ PATCH = Namespace("http://lv2plug.in/ns/ext/patch#")
 PG = Namespace("http://lv2plug.in/ns/ext/port-groups#")
 PPROPS = Namespace("http://lv2plug.in/ns/ext/port-props#")
 RDFS = Namespace("http://www.w3.org/2000/01/rdf-schema#")
+UI = Namespace("http://lv2plug.in/ns/extensions/ui#")
+ZYNGUI = Namespace("http://zynthian.org/ns/lv2/zyngui#")
 PLUGIN = URIRef("https://github.com/xjaner/zynthian-slicer")
+WIDGET_UI = URIRef(str(PLUGIN) + "#zyngui")
 INDEX = LV2["index"]  # Namespace is a str: .index would be str.index
 
 
@@ -102,6 +105,25 @@ class TtlTests(unittest.TestCase):
         ttl = [self.symbol(self.ports[i]) for i in sorted(self.ports)]
         self.assertEqual(c_port_symbols(plugin_c), ttl)
         self.assertEqual(c_port_symbols(host_c), ttl)
+
+    def test_widget_ui(self):
+        """The bundle declares its Zynthian widget the way the UI loads it."""
+        g = self.g
+        self.assertIn(WIDGET_UI, list(g.objects(PLUGIN, UI.ui)))
+        self.assertIn((WIDGET_UI, RDF.type, ZYNGUI.widget), g)
+        self.assertEqual(int(g.value(WIDGET_UI, ZYNGUI.apiVersion)), 1)
+        for pred, stem in ((UI.binary, "zynthian_widget_slicer.py"),
+                           (ZYNGUI.help, "zynthian_widget_slicer.html")):
+            node = g.value(WIDGET_UI, pred)
+            self.assertTrue(node is not None and str(node).endswith(stem),
+                            f"{pred} => {node}")
+            path = os.path.join(ROOT, "slicer.lv2", stem)
+            with open(path, encoding="utf-8") as fh:
+                content = fh.read()
+            self.assertTrue(content.strip(), f"{stem} is empty")
+            if stem.endswith(".py"):
+                # The loader requires a class named like the module file
+                self.assertIn(f"class {stem[:-3]}", content)
 
     def test_pages(self):
         g = self.g

@@ -433,6 +433,8 @@ size_t slicemap_format(const Model* model, int live, char* buf, size_t size) {
     APPEND("sample=%s\nframes=%u\nmanual=%d\n", model->path, model->source_frames, model->manual);
     if (live) {
         APPEND("selected=%d\nbase_note=%d\n", model->selected, model->params.base_note);
+        if (model->envelope.source_rate)
+            APPEND("samplerate=%u\n", model->envelope.source_rate);
         if (model->last_export[0])
             APPEND("export=%s\n", model->last_export);
         if (model->last_export_error[0])

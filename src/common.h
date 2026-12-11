@@ -36,6 +36,19 @@
 #define DEFAULT_BASE_NOTE 36 // C2
 #define SLICER_PATH_MAX 1024
 
+/* Waveform peaks of the source data, published to the widget as a file: one
+   min/max pair per block of about a PEAKS_MAX-th of the sample, so a window
+   at any zoom level draws from a small, bounded array. */
+#define PEAKS_MAX 65536
+#define PEAKS_MAGIC 0x4b50535au // "ZSPK", little-endian
+
+typedef struct {
+    uint16_t channels;  // 1 or 2
+    uint32_t stride;    // Source frames per pair
+    uint32_t count;     // Pairs per channel
+    float* data;        // Interleaved: pair, channel, then min and max
+} Peaks;
+
 // How a slice plays: to its end, while the key is held, or repeating while held
 enum PLAY_MODE {
     PLAY_ONE_SHOT = 0,
@@ -76,6 +89,7 @@ typedef struct {
     uint32_t source_frames; // Frames in the source file
     uint8_t channels;       // 1 or 2 (data[1] == data[0] for mono)
     float* data[2];
+    Peaks* peaks;           // Waveform of the source data, for the widget
 } Sample;
 
 #endif

@@ -2,7 +2,8 @@
 #
 #   make                 Build slicer.lv2/slicer.so
 #   make test            Build and run the tests (needs Python 3 with numpy + soundfile)
-#   make install         Copy the bundle to $(LV2DIR) and the widget to $(WIDGETDIR)
+#   make install         Copy the complete bundle (plugin, widget, help) to $(LV2DIR)
+#   make dist            Package the bundle as dist/slicer-lv2-$(ARCH).tar.gz
 #
 # Dependencies: lv2, libsndfile, libsamplerate (development packages).
 # Without pkg-config, pass DEPS_CFLAGS / DEPS_LIBS by hand.
@@ -23,10 +24,13 @@ LDLIBS += $(DEPS_LIBS) -lm
 BUNDLE = slicer.lv2
 SOURCES = src/plugin.c src/dsp.c src/model.c src/sample.c src/export.c
 HEADERS = $(wildcard src/*.h)
+# The bundle's data files: the widget and its help page travel inside it
+BUNDLE_DATA = $(BUNDLE)/manifest.ttl $(BUNDLE)/slicer.ttl \
+              $(BUNDLE)/zynthian_widget_slicer.py $(BUNDLE)/zynthian_widget_slicer.html
 
-ZYNTHIAN_UI_DIR ?= /zynthian/zynthian-ui
 LV2DIR ?= $(HOME)/.lv2
-WIDGETDIR ?= $(ZYNTHIAN_UI_DIR)/zyngui/widgets_user
+# Architecture name used in the release assets of zynthian plugin packages
+ARCH ?= $(shell uname -m | sed 's/aarch64/arm64/')
 
 ifeq ($(shell uname -s),Darwin)
 SHARED = -dynamiclib -undefined dynamic_lookup
@@ -52,12 +56,17 @@ test: all build/test_model build/test_host
 
 install: all
 	install -d $(DESTDIR)$(LV2DIR)/$(BUNDLE)
-	install -m 644 $(BUNDLE)/manifest.ttl $(BUNDLE)/slicer.ttl $(DESTDIR)$(LV2DIR)/$(BUNDLE)/
+	install -m 644 $(BUNDLE_DATA) $(DESTDIR)$(LV2DIR)/$(BUNDLE)/
 	install -m 755 $(BUNDLE)/slicer.so $(DESTDIR)$(LV2DIR)/$(BUNDLE)/
-	install -d $(DESTDIR)$(WIDGETDIR)
-	install -m 644 widget/zynthian_widget_slicer.py $(DESTDIR)$(WIDGETDIR)/
+
+dist: all
+	rm -rf dist
+	install -d dist/$(BUNDLE)
+	install -m 644 $(BUNDLE_DATA) dist/$(BUNDLE)/
+	install -m 755 $(BUNDLE)/slicer.so dist/$(BUNDLE)/
+	tar -czf dist/slicer-lv2-$(ARCH).tar.gz -C dist $(BUNDLE)
 
 clean:
-	rm -rf build $(BUNDLE)/slicer.so
+	rm -rf build dist $(BUNDLE)/slicer.so
 
-.PHONY: all test install clean
+.PHONY: all test install dist clean

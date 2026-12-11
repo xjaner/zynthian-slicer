@@ -361,7 +361,7 @@ static void host_free(Host* host) {
 // ----------------------------------------------------------------------------
 
 typedef struct {
-    int count, manual, selected, base_note;
+    int count, manual, selected, base_note, samplerate;
     unsigned starts[MAX_SLICES], ends[MAX_SLICES];
     char modes[MAX_SLICES][16];
     char sample[1024], export_path[1024], export_error[256];
@@ -386,6 +386,8 @@ static int read_live(const Host* host, const char* dir, Live* live) {
             live->selected = atoi(line + 9);
         } else if (!strncmp(line, "base_note=", 10)) {
             live->base_note = atoi(line + 10);
+        } else if (!strncmp(line, "samplerate=", 11)) {
+            live->samplerate = atoi(line + 11);
         } else if (!strncmp(line, "sample=", 7)) {
             snprintf(live->sample, sizeof(live->sample), "%s", line + 7);
         } else if (!strncmp(line, "export=", 7)) {
@@ -401,6 +403,67 @@ static int read_live(const Host* host, const char* dir, Live* live) {
 static int file_exists(const char* path) {
     struct stat st;
     return stat(path, &st) == 0;
+}
+
+// ----------------------------------------------------------------------------
+// Peaks file (the waveform the plugin publishes for the widget)
+// ----------------------------------------------------------------------------
+
+typedef struct {
+    uint32_t magic, stride, count;
+    uint16_t version, channels;
+} PeaksHeader;
+
+static void peaks_file(const Host* host, const char* dir, char* path, size_t size) {
+    snprintf(path, size, "%s/zynthian-slicer-%u.peaks", dir, (unsigned)host->ports[P_INSTANCE_ID]);
+}
+
+static int read_peaks_header(const Host* host, const char* dir, PeaksHeader* pk) {
+    char path[1200];
+    peaks_file(host, dir, path, sizeof(path));
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    unsigned char h[16];
+    int ok = fread(h, 1, 16, f) == 16;
+    fclose(f);
+    if (!ok)
+        return -1;
+    memcpy(&pk->magic, h, 4);
+    memcpy(&pk->version, h + 4, 2);
+    memcpy(&pk->channels, h + 6, 2);
+    memcpy(&pk->stride, h + 8, 4);
+    memcpy(&pk->count, h + 12, 4);
+    return 0;
+}
+
+/* Every pair is ordered and in range, and the file has audio in it */
+static int peaks_look_sane(const Host* host, const char* dir, const PeaksHeader* pk) {
+    char path[1200];
+    peaks_file(host, dir, path, sizeof(path));
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    fseek(f, 16, SEEK_SET);
+    int audio = 0;
+    for (uint32_t i = 0; i < pk->count; i++) {
+        float v[8]; // One pair: min/max per channel
+        if (fread(v, 1, 4 * (size_t)pk->channels * 2, f) != 4 * (size_t)pk->channels * 2) {
+            fclose(f);
+            return 0;
+        }
+        for (int c = 0; c < pk->channels; c++) {
+            float lo = v[2 * c], hi = v[2 * c + 1];
+            if (!(lo <= hi) || lo < -1.5f || hi > 1.5f) {
+                fclose(f);
+                return 0;
+            }
+            if (lo < 0.0f && hi > 0.0f)
+                audio = 1;
+        }
+    }
+    fclose(f);
+    return audio;
 }
 
 static int active_bit(const Host* host, int slice) {
@@ -463,6 +526,14 @@ int main(int argc, char** argv) {
     CHECK(live.count == 4 && !live.manual && !strcmp(live.sample, wav));
     CHECK(a->ports[P_LIVE_VERSION] > 0);
     CHECK(a->fb_slice == 0 && a->fb_start == 0 && a->fb_end == 250 && a->fb_mode == PLAY_GATE);
+    CHECK(live.samplerate == 44100);
+
+    // The plugin published the sample's waveform for the widget
+    PeaksHeader pk;
+    CHECK(read_peaks_header(a, live_dir, &pk) == 0);
+    CHECK(pk.magic == PEAKS_MAGIC && pk.version == 1 && pk.channels == 2);
+    CHECK(pk.stride == 2 && pk.count == 44100); // 88200 source frames, 2 per pair
+    CHECK(peaks_look_sane(a, live_dir, &pk));
 
     // Play the first slice
     send_midi(a, 10, LV2_MIDI_MSG_NOTE_ON, 36, 100);
@@ -647,6 +718,7 @@ int main(int argc, char** argv) {
     settle(a);
     read_live(a, live_dir, &live);
     CHECK(live.count == 0 && !live.sample[0]);
+    CHECK(read_peaks_header(a, live_dir, &pk) != 0); // Peaks removed with the sample
     send_midi(a, 0, LV2_MIDI_MSG_NOTE_ON, 60, 127);
     cycles(a, 2);
     CHECK(a->peak == 0.0f);
@@ -670,8 +742,11 @@ int main(int argc, char** argv) {
     CHECK(a->fb_slice == 2);
 
     snprintf(path, sizeof(path), "%s/zynthian-slicer-%u.slices", live_dir, (unsigned)a->ports[P_INSTANCE_ID]);
+    char peaks[1200];
+    snprintf(peaks, sizeof(peaks), "%s/zynthian-slicer-%u.peaks", live_dir, (unsigned)a->ports[P_INSTANCE_ID]);
     host_free(a);
     CHECK(!file_exists(path)); // Live file removed on cleanup
+    CHECK(!file_exists(peaks)); // Peaks file too
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
