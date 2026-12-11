@@ -389,11 +389,11 @@ static int read_live(const Host* host, const char* dir, Live* live) {
         } else if (!strncmp(line, "samplerate=", 11)) {
             live->samplerate = atoi(line + 11);
         } else if (!strncmp(line, "sample=", 7)) {
-            snprintf(live->sample, sizeof(live->sample), "%s", line + 7);
+            snprintf(live->sample, sizeof(live->sample), "%.1023s", line + 7);
         } else if (!strncmp(line, "export=", 7)) {
-            snprintf(live->export_path, sizeof(live->export_path), "%s", line + 7);
+            snprintf(live->export_path, sizeof(live->export_path), "%.1023s", line + 7);
         } else if (!strncmp(line, "export_error=", 13)) {
-            snprintf(live->export_error, sizeof(live->export_error), "%s", line + 13);
+            snprintf(live->export_error, sizeof(live->export_error), "%.255s", line + 13);
         }
     }
     fclose(f);
