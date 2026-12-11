@@ -66,7 +66,10 @@ dist: all
 	install -m 755 $(BUNDLE)/slicer.so dist/$(BUNDLE)/
 	tar -czf dist/slicer-lv2-$(ARCH).tar.gz -C dist $(BUNDLE)
 
+check: dist
+	tests/check_bundle.sh dist/slicer-lv2-$(ARCH).tar.gz
+
 clean:
 	rm -rf build dist $(BUNDLE)/slicer.so
 
-.PHONY: all test install dist clean
+.PHONY: all test install dist check clean

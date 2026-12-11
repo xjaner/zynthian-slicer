@@ -116,6 +116,11 @@ make test
 
 They need Python 3 with numpy, soundfile and rdflib, which Zynthian has.
 
+`make check` verifies a packaged bundle (`make dist`) with lilv. CI (`.github/workflows/build.yml`)
+runs the same tests on every push and builds the bundle for x86_64 and arm64 (Debian trixie, the
+Zynthian OS base): pushes to the default branch publish the rolling `latest` prerelease, and `v*`
+tags publish a release with the same name.
+
 ## Layout
 
 ```
