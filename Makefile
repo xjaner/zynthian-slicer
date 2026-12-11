@@ -18,7 +18,10 @@ PKGS = lv2 sndfile samplerate
 DEPS_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags $(PKGS) 2>/dev/null)
 DEPS_LIBS ?= $(shell $(PKG_CONFIG) --libs sndfile samplerate 2>/dev/null || echo -lsndfile -lsamplerate)
 
-CFLAGS += $(OPT) -std=gnu11 -fPIC -fvisibility=hidden -Wall -Wextra $(WERROR) -Wno-unused-parameter $(DEPS_CFLAGS)
+# No FP contraction: the transient detector must match the Python reference
+# bit-for-bit (tests/compare.py), and fused multiply-adds change the rounding
+# of the smoothed flux enough to flip borderline onsets at threshold 0.
+CFLAGS += $(OPT) -std=gnu11 -fPIC -fvisibility=hidden -ffp-contract=off -Wall -Wextra $(WERROR) -Wno-unused-parameter $(DEPS_CFLAGS)
 LDLIBS += $(DEPS_LIBS) -lm
 
 BUNDLE = slicer.lv2
