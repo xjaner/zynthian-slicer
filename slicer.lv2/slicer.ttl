@@ -39,9 +39,9 @@ slicer:edit_group a pg:Group ;
 	lv2:name "Edit" ;
 	lv2:displayPriority 3 .
 
-slicer:view_group a pg:Group ;
-	lv2:symbol "view_group" ;
-	lv2:name "View" ;
+slicer:play_group a pg:Group ;
+	lv2:symbol "play_group" ;
+	lv2:name "Play" ;
 	lv2:displayPriority 2 .
 
 slicer:export_group a pg:Group ;
@@ -60,6 +60,28 @@ slicer:sample a lv2:Parameter ;
 	mod:fileTypes "wav,ogg,mp3,flac,aac" ;
 	pg:group slicer:sample_group ;
 	lv2:displayPriority 4 .
+
+slicer:sample_start a lv2:Parameter ;
+	lv2:symbol "sample_start" ;
+	rdfs:label "sample start ‰" ;
+	rdfs:comment "First frame of the sliced region, in tenths of a percent of the sample" ;
+	rdfs:range atom:Int ;
+	lv2:default 0 ;
+	lv2:minimum 0 ;
+	lv2:maximum 1000 ;
+	pg:group slicer:sample_group ;
+	lv2:displayPriority 3 .
+
+slicer:sample_end a lv2:Parameter ;
+	lv2:symbol "sample_end" ;
+	rdfs:label "sample end ‰" ;
+	rdfs:comment "Frame after the last one of the sliced region, in tenths of a percent" ;
+	rdfs:range atom:Int ;
+	lv2:default 1000 ;
+	lv2:minimum 0 ;
+	lv2:maximum 1000 ;
+	pg:group slicer:sample_group ;
+	lv2:displayPriority 2 .
 
 slicer:slice_map a lv2:Parameter ;
 	lv2:symbol "slice_map" ;
@@ -151,7 +173,7 @@ slicer:export_sfz a lv2:Parameter ;
 	doap:license <http://opensource.org/licenses/GPL-3.0> ;
 	doap:maintainer [ doap:name "Zynthian Slicer contributors" ] ;
 	rdfs:comment "Splits an audio sample into slices played by consecutive MIDI notes. Slices by beats, an even grid or detected transients, with hand editing, and exports SFZ for sfizz." ;
-	lv2:minorVersion 1 ;
+	lv2:minorVersion 2 ;
 	lv2:microVersion 0 ;
 	lv2:requiredFeature urid:map , work:schedule ;
 	lv2:optionalFeature log:log , lv2:hardRTCapable ;
@@ -159,7 +181,8 @@ slicer:export_sfz a lv2:Parameter ;
 	# Control input ports come first: Zynthian numbers properties right after
 	# the quantity of control input ports, so a control input port with a
 	# higher index would be overwritten by a property.
-	patch:writable slicer:sample , slicer:slice_map , slicer:detect , slicer:slice ,
+	patch:writable slicer:sample , slicer:slice_map , slicer:sample_start , slicer:sample_end ,
+	               slicer:detect , slicer:slice ,
 	               slicer:slice_start , slicer:slice_end , slicer:play_mode , slicer:export_sfz ;
 	lv2:port [
 		a lv2:InputPort , lv2:ControlPort ;
@@ -169,7 +192,7 @@ slicer:export_sfz a lv2:Parameter ;
 		lv2:default 0.0 ;
 		lv2:minimum -48.0 ;
 		lv2:maximum 12.0 ;
-		pg:group slicer:sample_group ;
+		pg:group slicer:play_group ;
 		lv2:displayPriority 3
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
@@ -181,8 +204,8 @@ slicer:export_sfz a lv2:Parameter ;
 		lv2:default 0 ;
 		lv2:minimum -24 ;
 		lv2:maximum 24 ;
-		pg:group slicer:sample_group ;
-		lv2:displayPriority 2
+		pg:group slicer:play_group ;
+		lv2:displayPriority 4
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
 		lv2:index 2 ;
@@ -203,7 +226,7 @@ slicer:export_sfz a lv2:Parameter ;
 		lv2:default 16 ;
 		lv2:minimum 1 ;
 		lv2:maximum 16 ;
-		pg:group slicer:view_group ;
+		pg:group slicer:play_group ;
 		lv2:displayPriority 1
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
@@ -294,7 +317,7 @@ slicer:export_sfz a lv2:Parameter ;
 		               [ rdfs:label "x32" ; rdf:value 32 ] ,
 		               [ rdfs:label "x64" ; rdf:value 64 ] ,
 		               [ rdfs:label "x128" ; rdf:value 128 ] ;
-		pg:group slicer:view_group ;
+		pg:group slicer:play_group ;
 		lv2:displayPriority 2
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;

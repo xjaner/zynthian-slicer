@@ -255,25 +255,59 @@ static void apply_slices(Model* model, const SliceDef* slices, uint32_t count) {
     clamp_selection(model);
 }
 
+/* Transient slices inside the region, in region-local coordinates: detect
+   over the whole sample, keep the onsets inside the region and partition the
+   region between them. Returns 0 when no onset is inside. */
+static uint32_t region_transients(const Model* model, uint32_t length,
+                                  float threshold, float min_gap_ms, SliceDef* out) {
+    SliceDef whole[MAX_SLICES];
+    uint32_t n = slicer_transients(&model->envelope, model->source_frames,
+                                   threshold, min_gap_ms, whole);
+    if (n < 2)
+        return 0;
+    uint32_t count = 1;
+    out[0].start = 0;
+    out[0].end = length;
+    out[0].mode = DEFAULT_PLAY_MODE;
+    // The onsets are the starts of the slices after the first, in order
+    for (uint32_t i = 1; i < n && count < MAX_SLICES; i++) {
+        if (whole[i].start <= model->region_start)
+            continue;
+        uint32_t onset = whole[i].start - model->region_start;
+        if (onset >= length)
+            break;
+        out[count - 1].end = onset;
+        out[count].start = onset;
+        out[count].end = length;
+        out[count].mode = DEFAULT_PLAY_MODE;
+        count++;
+    }
+    return count;
+}
+
 static void auto_slice(Model* model) {
     SliceDef slices[MAX_SLICES];
     uint32_t n;
     const SliceParams* p = &model->params;
     uint32_t frames = model->source_frames;
-    if (!model->path[0] || !frames) {
+    if (!model->path[0] || !frames || model->region_start >= model->region_end) {
         model->count = 0;
         model->manual = 0;
         clamp_selection(model);
         return;
     }
+    // The pure slicing functions work on region-local coordinates, so they
+    // (and the Python reference they are compared with) stay unchanged
+    uint32_t start = model->region_start;
+    uint32_t length = model->region_end - start;
     switch (p->slice_mode) {
         case SLICE_BEATS:
-            n = slicer_even(frames, clampi(p->beats, 1, 64) * clampi(p->subdivision, 1, 16), slices);
+            n = slicer_even(length, clampi(p->beats, 1, 64) * clampi(p->subdivision, 1, 16), slices);
             break;
         case SLICE_TRANSIENT:
-            n = slicer_transients(&model->envelope, frames, p->threshold, p->min_gap_ms, slices);
-            if (n < 2) // No meaningful transients => fall back to a grid
-                n = slicer_even(frames, p->slice_count, slices);
+            n = region_transients(model, length, p->threshold, p->min_gap_ms, slices);
+            if (n < 2) // No onset inside the region => fall back to a grid
+                n = slicer_even(length, p->slice_count, slices);
             break;
         case SLICE_MANUAL:
             if (model->count) {
@@ -281,11 +315,16 @@ static void auto_slice(Model* model) {
                 apply_slices(model, model->slices, model->count);
                 return;
             }
-            n = slicer_even(frames, p->slice_count, slices);
+            n = slicer_even(length, p->slice_count, slices);
             break;
         default:
-            n = slicer_even(frames, p->slice_count, slices);
+            n = slicer_even(length, p->slice_count, slices);
             break;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        // Back to source frames
+        slices[i].start += start;
+        slices[i].end += start;
     }
     apply_slices(model, slices, n);
     model->manual = 0;
@@ -297,6 +336,13 @@ static int map_matches(const Model* model, const SliceMap* map) {
 
 static void use_map(Model* model, const SliceMap* map) {
     apply_slices(model, map->slices, map->count);
+    // Maps from before regions existed have region_end == 0 => the whole sample
+    model->region_start = map->region_start;
+    model->region_end = map->region_end;
+    if (!model->region_end || model->region_end > model->source_frames)
+        model->region_end = model->source_frames;
+    if (model->region_start >= model->region_end)
+        model->region_start = 0;
     // Maps from before manual editing existed count as edited, so changing
     // analysis settings can't silently discard them.
     model->manual = map->manual;
@@ -315,6 +361,8 @@ void model_set_sample(Model* model, const char* path, uint32_t frames, Envelope*
     } else if (same) {
         apply_slices(model, model->slices, model->count);
     } else {
+        model->region_start = 0;
+        model->region_end = frames;
         auto_slice(model);
     }
 }
@@ -323,6 +371,8 @@ void model_clear_sample(Model* model) {
     envelope_free(&model->envelope);
     model->path[0] = 0;
     model->source_frames = 0;
+    model->region_start = 0;
+    model->region_end = 0;
     model->count = 0;
     model->manual = 0;
     model->selected = 0;
@@ -410,6 +460,47 @@ void model_set_play_mode(Model* model, int mode) {
     model->manual = 1;
 }
 
+/* Region change: slice again when the analysis settings allow it, like
+   model_set_params does; hand edits and manual mode keep the slices. */
+static void region_changed(Model* model) {
+    if (!model->manual && model->params.slice_mode != SLICE_MANUAL)
+        auto_slice(model);
+}
+
+void model_set_region_start(Model* model, uint32_t frame) {
+    uint32_t frames = model->source_frames;
+    if (!frames)
+        return;
+    // Leave room for a minimal region, inside the sample and before the end
+    if (frame > frames - MIN_FRAMES)
+        frame = frames - MIN_FRAMES;
+    uint32_t max = model->region_end > MIN_FRAMES ? model->region_end - MIN_FRAMES : 0;
+    if (frame > max)
+        frame = max;
+    if (frame == model->region_start)
+        return; // No change: no re-slicing
+    model->region_start = frame;
+    region_changed(model);
+}
+
+void model_set_region_end(Model* model, uint32_t frame) {
+    uint32_t frames = model->source_frames;
+    if (!frames)
+        return;
+    if (frame > frames)
+        frame = frames;
+    // The region keeps at least MIN_FRAMES
+    uint32_t min = model->region_start + MIN_FRAMES;
+    if (frame < min)
+        frame = min;
+    if (frame > frames)
+        frame = frames;
+    if (frame == model->region_end)
+        return; // No change: no re-slicing
+    model->region_end = frame;
+    region_changed(model);
+}
+
 void model_fill_table(const Model* model, SliceTable* table) {
     table->count = model->count;
     table->source_frames = model->source_frames;
@@ -430,7 +521,8 @@ size_t slicemap_format(const Model* model, int live, char* buf, size_t size) {
         len += n; \
     } while (0)
     APPEND("# Zynthian Slicer slice map\nversion=1\n");
-    APPEND("sample=%s\nframes=%u\nmanual=%d\n", model->path, model->source_frames, model->manual);
+    APPEND("sample=%s\nframes=%u\nregion_start=%u\nregion_end=%u\nmanual=%d\n",
+           model->path, model->source_frames, model->region_start, model->region_end, model->manual);
     if (live) {
         APPEND("selected=%d\nbase_note=%d\n", model->selected, model->params.base_note);
         if (model->envelope.source_rate)
@@ -476,6 +568,10 @@ int slicemap_parse(const char* text, SliceMap* map) {
             snprintf(map->sample, sizeof(map->sample), "%s", value);
         } else if (!strcmp(key, "frames")) {
             map->frames = (uint32_t)strtoul(value, NULL, 10);
+        } else if (!strcmp(key, "region_start")) {
+            map->region_start = (uint32_t)strtoul(value, NULL, 10);
+        } else if (!strcmp(key, "region_end")) {
+            map->region_end = (uint32_t)strtoul(value, NULL, 10);
         } else if (!strcmp(key, "manual")) {
             map->manual = atoi(value) != 0;
         } else if (!strcmp(key, "selected")) {

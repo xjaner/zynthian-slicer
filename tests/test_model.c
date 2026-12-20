@@ -87,6 +87,118 @@ static void set_test_sample(Model* m, const char* path, uint32_t frames) {
     model_set_sample(m, path, frames, &env);
 }
 
+static void test_region(void) {
+    Model* m = malloc(sizeof(Model));
+    model_init(m);
+
+    // Without a sample, region changes are ignored
+    model_set_region_start(m, 100);
+    model_set_region_end(m, 100);
+    CHECK(m->region_start == 0 && m->region_end == 0);
+
+    // A new sample starts with the whole region; slicing covers it
+    set_test_sample(m, "/a.wav", 48000);
+    CHECK(m->region_start == 0 && m->region_end == 48000);
+    CHECK(m->count == 4 && m->slices[3].end == 48000);
+
+    // The region re-slices inside it, the last slice ending at the region end
+    model_set_region_start(m, 4800);
+    CHECK(m->region_start == 4800 && m->count == 4 && m->slices[0].start == 4800);
+    model_set_region_end(m, 24000);
+    CHECK(m->region_end == 24000 && m->count == 4 && m->slices[3].end == 24000);
+    CHECK(is_partition(m->slices, m->count, 48000));
+
+    // Clamped: at least MIN_FRAMES, inside the sample and in order
+    model_set_region_start(m, 47999);
+    CHECK(m->region_start == 24000 - MIN_FRAMES); // Limited by the region end
+    model_set_region_start(m, 4800);
+    model_set_region_end(m, 1);
+    CHECK(m->region_end == 4800 + MIN_FRAMES);
+    model_set_region_end(m, 100000);
+    CHECK(m->region_end == 48000);
+
+    // Hand edits: the region moves the bounds, the slices stay
+    model_set_region_start(m, 4800);
+    model_set_region_end(m, 24000);
+    model_select(m, 1);
+    model_set_start(m, 6000);
+    CHECK(m->manual);
+    SliceDef before[MAX_SLICES];
+    memcpy(before, m->slices, sizeof(before));
+    model_set_region_start(m, 9600);
+    CHECK(m->region_start == 9600 && !memcmp(before, m->slices, sizeof(before)));
+    // Detect slices again, inside the new bounds
+    model_detect(m);
+    CHECK(!m->manual && m->slices[0].start == 9600 && m->slices[3].end == 24000);
+
+    // Maps carry the region and restore it with the slices
+    char text[8192];
+    size_t len = slicemap_format(m, 0, text, sizeof(text));
+    CHECK(len > 0 && strstr(text, "region_start=9600\n") && strstr(text, "region_end=24000\n"));
+    SliceMap map;
+    CHECK(slicemap_parse(text, &map) == 0);
+    CHECK(map.region_start == 9600 && map.region_end == 24000);
+    Model* m2 = malloc(sizeof(Model));
+    model_init(m2);
+    model_set_map(m2, &map);
+    set_test_sample(m2, "/a.wav", 48000);
+    CHECK(!m2->manual && m2->region_start == 9600 && m2->region_end == 24000);
+    CHECK(m2->slices[0].start == 9600 && m2->slices[3].end == 24000);
+
+    // Maps from before regions existed (region_end 0) => the whole sample
+    const char* old =
+        "# Zynthian Slicer slice map\nversion=1\nsample=/a.wav\nframes=48000\n"
+        "manual=1\nslice=0 24000 gate\nslice=24000 48000 loop\n";
+    CHECK(slicemap_parse(old, &map) == 0 && map.region_end == 0);
+    Model* m3 = malloc(sizeof(Model));
+    model_init(m3);
+    set_test_sample(m3, "/a.wav", 48000);
+    model_set_map(m3, &map);
+    CHECK(m3->region_start == 0 && m3->region_end == 48000);
+    CHECK(m3->count == 2 && m3->slices[1].end == 48000);
+
+    // A new sample resets the region, clearing empties it
+    set_test_sample(m, "/b.wav", 96000);
+    CHECK(m->region_start == 0 && m->region_end == 96000 && m->slices[3].end == 96000);
+    model_clear_sample(m);
+    CHECK(m->region_start == 0 && m->region_end == 0);
+
+    model_free(m);
+    model_free(m2);
+    model_free(m3);
+    free(m);
+    free(m2);
+    free(m3);
+
+    // Transient detection inside a region: one peak => one onset
+    Model* t = malloc(sizeof(Model));
+    model_init(t);
+    Envelope env = {0};
+    env.hop = 480;
+    env.count = 209;
+    env.source_rate = 48000;
+    env.env = malloc(env.count * sizeof(double));
+    CHECK(env.env != NULL);
+    for (uint32_t i = 0; i < env.count; i++)
+        env.env[i] = 0.1;
+    env.env[100] = 1.0;
+    model_set_sample(t, "/t.wav", 100000, &env); // Takes ownership of env.env
+    SliceParams p = t->params;
+    p.slice_mode = SLICE_TRANSIENT;
+    model_set_params(t, &p);
+    CHECK(t->count == 2 && t->slices[1].start == 101 * 480); // Onset at 48480
+    // Inside the region: the onset partitions it
+    model_set_region_start(t, 10000);
+    model_set_region_end(t, 60000);
+    CHECK(t->count == 2 && t->slices[0].start == 10000);
+    CHECK(t->slices[0].end == 101 * 480 && t->slices[1].end == 60000);
+    // No onset inside => a grid inside the region
+    model_set_region_start(t, 55000);
+    CHECK(t->count == 8 && t->slices[0].start == 55000 && t->slices[7].end == 60000);
+    model_free(t);
+    free(t);
+}
+
 static void test_model_flow(void) {
     Model* m = malloc(sizeof(Model));
     model_init(m);
@@ -307,6 +419,7 @@ static void test_sfz(void) {
 static int run_unit(void) {
     test_even();
     test_normalize();
+    test_region();
     test_model_flow();
     test_dsp();
     test_sfz();

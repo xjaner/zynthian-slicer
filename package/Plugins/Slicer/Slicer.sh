@@ -13,7 +13,7 @@ source "$ZYNTHIAN_DIR/zynthian-packages/zynpackage_lib.sh"
 
 PACKAGE_TYPE="lv2_plugin"
 GITHUB="xjaner/zynthian-slicer"
-VERSION="v0.1.0"
+VERSION="v0.2.0"
 SYMBOL="slicer"
 PLUGIN_URI="https://github.com/xjaner/zynthian-slicer"
 

@@ -132,13 +132,15 @@ typedef struct {
 
     // Feedback received on the notify port
     float fb_slice, fb_start, fb_end, fb_mode, fb_detect, fb_export;
+    float fb_region_start, fb_region_end;
     int fb_count[8];
     char fb_map[1024];
     int fb_map_count;
 } Host;
 
 static LV2_URID u_patch_Set, u_patch_property, u_patch_value, u_midi, u_atom_Path, u_atom_Float, u_atom_Int,
-    u_atom_URID, u_sample, u_slice_map, u_slice, u_slice_start, u_slice_end, u_play_mode, u_detect, u_export;
+    u_atom_URID, u_sample, u_slice_map, u_sample_start, u_sample_end, u_slice, u_slice_start, u_slice_end,
+    u_play_mode, u_detect, u_export;
 
 static LV2_Worker_Status schedule(LV2_Worker_Schedule_Handle h, uint32_t size, const void* data) {
     Host* host = h;
@@ -225,6 +227,10 @@ static void read_feedback(Host* host) {
                                             : ((const LV2_Atom_Float*)value)->body;
         if (key == u_slice)
             host->fb_slice = v;
+        else if (key == u_sample_start)
+            host->fb_region_start = v;
+        else if (key == u_sample_end)
+            host->fb_region_end = v;
         else if (key == u_slice_start)
             host->fb_start = v;
         else if (key == u_slice_end)
@@ -338,6 +344,7 @@ static Host* host_new(const char* plugin_path) {
     host->ports[P_ZOOM] = 1;
     host->ports[P_AUDITION] = 0;
     host->fb_slice = host->fb_start = host->fb_end = host->fb_mode = host->fb_detect = host->fb_export = -99;
+    host->fb_region_start = host->fb_region_end = -99;
     host->desc->activate(host->handle);
     pthread_create(&host->thread, NULL, worker_thread, host);
     begin_events(host);
@@ -361,7 +368,7 @@ static void host_free(Host* host) {
 // ----------------------------------------------------------------------------
 
 typedef struct {
-    int count, manual, selected, base_note, samplerate;
+    int count, manual, selected, base_note, samplerate, region_start, region_end;
     unsigned starts[MAX_SLICES], ends[MAX_SLICES];
     char modes[MAX_SLICES][16];
     char sample[1024], export_path[1024], export_error[256];
@@ -388,6 +395,10 @@ static int read_live(const Host* host, const char* dir, Live* live) {
             live->base_note = atoi(line + 10);
         } else if (!strncmp(line, "samplerate=", 11)) {
             live->samplerate = atoi(line + 11);
+        } else if (!strncmp(line, "region_start=", 13)) {
+            live->region_start = atoi(line + 13);
+        } else if (!strncmp(line, "region_end=", 11)) {
+            live->region_end = atoi(line + 11);
         } else if (!strncmp(line, "sample=", 7)) {
             snprintf(live->sample, sizeof(live->sample), "%.1023s", line + 7);
         } else if (!strncmp(line, "export=", 7)) {
@@ -503,6 +514,8 @@ int main(int argc, char** argv) {
     u_atom_URID = map_uri(NULL, LV2_ATOM__URID);
     u_sample = map_uri(NULL, SLICER_URI "#sample");
     u_slice_map = map_uri(NULL, SLICER_URI "#slice_map");
+    u_sample_start = map_uri(NULL, SLICER_URI "#sample_start");
+    u_sample_end = map_uri(NULL, SLICER_URI "#sample_end");
     u_slice = map_uri(NULL, SLICER_URI "#slice");
     u_slice_start = map_uri(NULL, SLICER_URI "#slice_start");
     u_slice_end = map_uri(NULL, SLICER_URI "#slice_end");
@@ -524,6 +537,7 @@ int main(int argc, char** argv) {
     settle(a);
     CHECK(read_live(a, live_dir, &live) == 0);
     CHECK(live.count == 4 && !live.manual && !strcmp(live.sample, wav));
+    CHECK(live.region_start == 0 && live.region_end == 88200);
     CHECK(a->ports[P_LIVE_VERSION] > 0);
     CHECK(a->fb_slice == 0 && a->fb_start == 0 && a->fb_end == 250 && a->fb_mode == PLAY_GATE);
     CHECK(live.samplerate == 44100);
@@ -565,6 +579,31 @@ int main(int argc, char** argv) {
     CHECK(!live.manual && a->fb_slice == 1 && a->fb_start == 125);
     run_seconds(a, 0.6);
 
+    // Sample region: the knobs bound the sliced area, grid of 8 inside it
+    send_number(a, u_sample_start, 100);
+    send_number(a, u_sample_end, 500);
+    settle(a);
+    read_live(a, live_dir, &live);
+    CHECK(live.region_start == 8820 && live.region_end == 44100);
+    CHECK(live.count == 8 && live.starts[0] == 8820 && live.ends[7] == 44100);
+    CHECK(a->fb_region_start == 100 && a->fb_region_end == 500);
+    // Clamped: the region keeps MIN_FRAMES, limited by the region end
+    send_number(a, u_sample_start, 990);
+    settle(a);
+    read_live(a, live_dir, &live);
+    CHECK(live.region_start == 44100 - 4096 && a->fb_region_start == 454);
+    // ... and by the sample end when the region reaches it
+    send_number(a, u_sample_end, 1000);
+    send_number(a, u_sample_start, 990);
+    settle(a);
+    read_live(a, live_dir, &live);
+    CHECK(live.region_start == 88200 - 4096 && a->fb_region_start == 954);
+    // Back to the whole sample
+    send_number(a, u_sample_start, 0);
+    settle(a);
+    read_live(a, live_dir, &live);
+    CHECK(live.region_start == 0 && live.region_end == 88200 && live.ends[7] == 88200);
+
     // Select and edit
     send_number(a, u_slice, 3);
     settle(a);
@@ -584,6 +623,17 @@ int main(int argc, char** argv) {
     send_number(a, u_slice_end, 990); // Limited by the next slice's end
     settle(a);
     CHECK(a->fb_end == 625); // 55124 of 88200 frames
+
+    // Hand edits are kept when the region moves: only the bounds change
+    Live before;
+    read_live(a, live_dir, &before);
+    send_number(a, u_sample_start, 100);
+    send_number(a, u_sample_end, 500);
+    settle(a);
+    read_live(a, live_dir, &live);
+    CHECK(live.region_start == 8820 && live.region_end == 44100);
+    CHECK(live.count == before.count && !memcmp(live.starts, before.starts, sizeof(live.starts)));
+    CHECK(!memcmp(live.ends, before.ends, sizeof(live.ends)));
 
     // The slice map is saved once edits settle
     CHECK(a->fb_map_count == 0);
@@ -618,6 +668,7 @@ int main(int argc, char** argv) {
     read_live(b, live_dir, &live);
     CHECK(live.count == edited.count && live.manual);
     CHECK(!memcmp(live.starts, edited.starts, sizeof(live.starts)) && !strcmp(live.modes[3], "loop"));
+    CHECK(live.region_start == 8820 && live.region_end == 44100); // From the map
     run_seconds(b, 1.2);
     CHECK(b->fb_map_count == 0); // Restored map isn't reported back
     host_free(b);
@@ -631,6 +682,7 @@ int main(int argc, char** argv) {
     settle(c);
     read_live(c, live_dir, &live);
     CHECK(live.count == edited.count && live.manual && !memcmp(live.starts, edited.starts, sizeof(live.starts)));
+    CHECK(live.region_start == 8820 && live.region_end == 44100);
     host_free(c);
 
     // --- Instance D: snapshot values in the worst order --------------------
@@ -638,6 +690,8 @@ int main(int argc, char** argv) {
     Host* d = host_new(plugin);
     d->ports[P_SLICE_MODE] = SLICE_GRID;
     d->ports[P_SLICE_COUNT] = 4;
+    send_number(d, u_sample_start, 100); // Before the sample: kept until it settles
+    send_number(d, u_sample_end, 500);
     send_number(d, u_slice_start, 100);
     send_number(d, u_play_mode, PLAY_ONE_SHOT);
     send_number(d, u_slice, 3);
@@ -652,6 +706,10 @@ int main(int argc, char** argv) {
     CHECK(d->fb_slice == 3 && d->fb_start == 400 && d->fb_mode == PLAY_LOOP);
     run_seconds(d, 1.2);
     CHECK(d->fb_map_count == 0);
+    // The region values that arrived first were applied after the restore
+    read_live(d, live_dir, &live);
+    CHECK(live.region_start == 8820 && live.region_end == 44100);
+    CHECK(d->fb_region_start == 100 && d->fb_region_end == 500);
     host_free(d);
 
     // --- Back to A: detect discards edits and clears the map ---------------
@@ -660,6 +718,7 @@ int main(int argc, char** argv) {
     CHECK(a->fb_detect == 0.0f);
     read_live(a, live_dir, &live);
     CHECK(live.count == 4 && !live.manual);
+    CHECK(live.starts[0] == 8820 && live.ends[3] == 44100); // Detect slices within the region
     run_seconds(a, 1.2);
     CHECK(a->fb_map_count == 2 && a->fb_map[0] == 0);
 
@@ -718,6 +777,7 @@ int main(int argc, char** argv) {
     settle(a);
     read_live(a, live_dir, &live);
     CHECK(live.count == 0 && !live.sample[0]);
+    CHECK(live.region_start == 0 && live.region_end == 0);
     CHECK(read_peaks_header(a, live_dir, &pk) != 0); // Peaks removed with the sample
     send_midi(a, 0, LV2_MIDI_MSG_NOTE_ON, 60, 127);
     cycles(a, 2);
@@ -732,6 +792,8 @@ int main(int argc, char** argv) {
     // Burst of edits larger than the worker ring: nothing is lost
     send_path(a, u_sample, wav);
     settle(a);
+    read_live(a, live_dir, &live);
+    CHECK(live.region_start == 0 && live.region_end == 88200); // New sample: full region
     for (int i = 0; i < 300; i++) {
         send_number(a, u_slice, i % 4);
         if (i % 8 == 0)

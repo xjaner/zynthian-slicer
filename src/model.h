@@ -41,6 +41,8 @@ typedef struct {
 typedef struct {
     char sample[SLICER_PATH_MAX];
     uint32_t frames;
+    uint32_t region_start; // First frame of the sliced region
+    uint32_t region_end;   // 0 => the whole sample (maps from before regions)
     int manual;
     int selected;
     uint32_t count;
@@ -52,6 +54,11 @@ typedef struct {
     char path[SLICER_PATH_MAX];
     uint32_t source_frames;
     Envelope envelope;
+
+    // Sample region: the area the slices cover. The whole sample when
+    // region_end == source_frames; both 0 while no sample is loaded.
+    uint32_t region_start;
+    uint32_t region_end;
 
     // Slices, contiguous, in source frames
     uint32_t count;
@@ -131,6 +138,18 @@ void model_set_params(Model* model, const SliceParams* params);
     In manual mode the existing slices are kept.
 */
 void model_detect(Model* model);
+
+/** @brief  Set the first frame of the region the slices cover
+    Clamped so the region keeps at least MIN_FRAMES and stays inside the
+    sample. Slices are sliced again, like an analysis change, when there
+    are no hand edits and the mode isn't manual.
+*/
+void model_set_region_start(Model* model, uint32_t frame);
+
+/** @brief  Set the frame after the last one of the region the slices cover
+    Same behaviour as model_set_region_start.
+*/
+void model_set_region_end(Model* model, uint32_t frame);
 
 void model_select(Model* model, int index);
 

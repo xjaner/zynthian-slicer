@@ -138,11 +138,11 @@ class TtlTests(unittest.TestCase):
         layout = [(name, [s for _, s in sorted(ctrls, reverse=True)])
                   for (_, name), ctrls in sorted(pages.items(), reverse=True)]
         self.assertEqual(layout, [
-            ("Sample", ["sample", "gain", "tune", "base_note"]),
+            ("Sample", ["sample", "sample_start", "sample_end", "base_note"]),
             ("Slice", ["slice_mode", "slice_count", "slice_beats", "slice_subdivision"]),
             ("Detect", ["threshold", "min_gap", "detect"]),
             ("Edit", ["slice", "slice_start", "slice_end", "play_mode"]),
-            ("View", ["zoom", "polyphony"]),
+            ("Play", ["tune", "gain", "zoom", "polyphony"]),
             ("Export", ["export_sfz"]),
         ])
 

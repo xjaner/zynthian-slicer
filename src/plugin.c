@@ -117,6 +117,8 @@ enum JOB {
     JOB_SET_START,
     JOB_SET_END,
     JOB_SET_MODE,
+    JOB_SET_REGION_START,
+    JOB_SET_REGION_END,
     JOB_SAVE_MAP,
     JOB_EXPORT,
     JOB_FREE,
@@ -156,6 +158,7 @@ typedef struct {
 #define FB_EXPORT 0x08      // SFZ export finished
 #define FB_SAVE 0x10        // Slices changed: save the slice map soon
 #define FB_TRIGGERS 0x20    // Reset the detect and export_sfz triggers
+#define FB_REGION 0x40      // Sample region (sample_start, sample_end) changed
 
 typedef struct {
     Sample* sample;         // New sample, owned by the audio thread once received
@@ -166,6 +169,8 @@ typedef struct {
     int32_t start_pm;       // Selected slice start, in tenths of a percent
     int32_t end_pm;
     int32_t play_mode;
+    int32_t region_start_pm; // Sample region, in tenths of a percent
+    int32_t region_end_pm;
     char map_path[SLICER_PATH_MAX];
 } WorkResult;
 
@@ -189,6 +194,8 @@ typedef struct {
     LV2_URID patch_value;
     LV2_URID p_sample;
     LV2_URID p_slice_map;
+    LV2_URID p_sample_start;
+    LV2_URID p_sample_end;
     LV2_URID p_slice;
     LV2_URID p_slice_start;
     LV2_URID p_slice_end;
@@ -255,7 +262,15 @@ typedef struct {
     int32_t fb_start_pm;
     int32_t fb_end_pm;
     int32_t fb_play_mode;
+    int32_t fb_region_start;
+    int32_t fb_region_end;
     char fb_map_path[SLICER_PATH_MAX];
+
+    // Region values a snapshot restored, waiting for the restore guard
+    // (per mille, so they don't depend on the sample arriving first)
+    int stash_region;       // Bit 1: start, bit 2: end
+    float stash_region_start;
+    float stash_region_end;
 
     // ---- Worker thread ----
     Model* model;
@@ -387,6 +402,30 @@ static void handle_patch_set(Slicer* self, const LV2_Atom_Object* obj) {
         return;
     }
 
+    if (key == u->p_sample_start || key == u->p_sample_end) {
+        double number;
+        if (!atom_number(self, value, &number))
+            return;
+        if (self->frame_clock < self->restore_guard) {
+            // A snapshot being restored: its sample or slice map may still be
+            // on its way, and the values are per mille (independent of the
+            // sample), so keep them and apply once the restore has settled.
+            if (key == u->p_sample_start) {
+                self->stash_region_start = (float)number;
+                self->stash_region |= 1;
+            } else {
+                self->stash_region_end = (float)number;
+                self->stash_region |= 2;
+            }
+            return;
+        }
+        Job job;
+        job.type = key == u->p_sample_start ? JOB_SET_REGION_START : JOB_SET_REGION_END;
+        job.u.fval = (float)number;
+        request(self, &job);
+        return;
+    }
+
     double number;
     if (!atom_number(self, value, &number))
         return;
@@ -463,11 +502,15 @@ static void send_feedback(Slicer* self) {
     }
     if (self->fb_flags & FB_MAP)
         forge_set_path(self, self->u.p_slice_map, self->fb_map_path);
+    if (self->fb_flags & FB_REGION) {
+        forge_set_number(self, self->u.p_sample_start, 1, self->fb_region_start);
+        forge_set_number(self, self->u.p_sample_end, 1, self->fb_region_end);
+    }
     if (self->fb_flags & FB_TRIGGERS) {
         forge_set_number(self, self->u.p_detect, 1, 0);
         forge_set_number(self, self->u.p_export_sfz, 1, 0);
     }
-    self->fb_flags &= ~(FB_SELECTION | FB_MAP | FB_TRIGGERS);
+    self->fb_flags &= ~(FB_SELECTION | FB_MAP | FB_TRIGGERS | FB_REGION);
 }
 
 static void read_params(const Slicer* self, SliceParams* p) {
@@ -524,6 +567,8 @@ static void map_urids(LV2_URID_Map* map, Urids* u) {
     u->patch_value = map->map(map->handle, LV2_PATCH__value);
     u->p_sample = map->map(map->handle, SLICER_URI "#sample");
     u->p_slice_map = map->map(map->handle, SLICER_URI "#slice_map");
+    u->p_sample_start = map->map(map->handle, SLICER_URI "#sample_start");
+    u->p_sample_end = map->map(map->handle, SLICER_URI "#sample_end");
     u->p_slice = map->map(map->handle, SLICER_URI "#slice");
     u->p_slice_start = map->map(map->handle, SLICER_URI "#slice_start");
     u->p_slice_end = map->map(map->handle, SLICER_URI "#slice_end");
@@ -675,9 +720,26 @@ static void run(LV2_Handle instance, uint32_t frames) {
                 handle_patch_set(self, obj);
             } else if (obj->body.otype == u->patch_Get) {
                 // Report the current values on the next cycle
-                self->fb_flags |= FB_SELECTION | FB_MAP;
+                self->fb_flags |= FB_SELECTION | FB_MAP | FB_REGION;
             }
         }
+    }
+
+    // Apply the region a snapshot restored, once its sample or slice map has
+    // had time to arrive (the values are per mille, so the order was safe)
+    if (self->stash_region && self->frame_clock >= self->restore_guard) {
+        Job job;
+        if (self->stash_region & 1) {
+            job.type = JOB_SET_REGION_START;
+            job.u.fval = self->stash_region_start;
+            request(self, &job);
+        }
+        if (self->stash_region & 2) {
+            job.type = JOB_SET_REGION_END;
+            job.u.fval = self->stash_region_end;
+            request(self, &job);
+        }
+        self->stash_region = 0;
     }
 
     // Control ports
@@ -852,6 +914,17 @@ static void fill_selection(const Slicer* self, WorkResult* res) {
     }
 }
 
+/* Report the sample region, in tenths of a percent, so the knobs follow */
+static void fill_region(const Slicer* self, WorkResult* res) {
+    const Model* model = self->model;
+    res->flags |= FB_REGION;
+    res->region_start_pm = res->region_end_pm = 0;
+    if (model->source_frames) {
+        res->region_start_pm = (int32_t)llround(PER_MILLE * model->region_start / model->source_frames);
+        res->region_end_pm = (int32_t)llround(PER_MILLE * model->region_end / model->source_frames);
+    }
+}
+
 static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function respond,
                               LV2_Worker_Respond_Handle handle, uint32_t size, const void* data) {
     Slicer* self = instance;
@@ -883,12 +956,14 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
                 model_clear_sample(model);
                 unlink(self->peaks_path);
                 res->clear_sample = 1;
+                fill_region(self, res);
                 slices_changed = 1;
             } else {
                 Envelope envelope;
                 if (sample_load(job.path, self->rate, &res->sample, &envelope) == 0) {
                     model_set_sample(model, job.path, res->sample->source_frames, &envelope);
                     write_peaks_file(self, res->sample);
+                    fill_region(self, res); // The knobs follow the new sample's full region
                     slices_changed = 1;
                 } else {
                     lv2_log_error(&self->logger, "Slicer: can't load sample %s\n", job.path);
@@ -904,6 +979,7 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
                     model_set_map(model, map);
                     // The map is already saved: don't report it back
                     snprintf(self->map_path, sizeof(self->map_path), "%s", job.path);
+                    fill_region(self, res); // Region of the map when it applied now
                     slices_changed = 1;
                 } else {
                     lv2_log_error(&self->logger, "Slicer: can't read slice map %s\n", job.path);
@@ -941,6 +1017,18 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
             break;
         case JOB_SET_MODE:
             model_set_play_mode(model, job.u.ival);
+            slices_changed = 1;
+            break;
+        case JOB_SET_REGION_START:
+            if (model->source_frames)
+                model_set_region_start(model, (uint32_t)llround(fmax(0.0, job.u.fval) * model->source_frames / PER_MILLE));
+            fill_region(self, res); // Clamped: the knobs follow the real values
+            slices_changed = 1;
+            break;
+        case JOB_SET_REGION_END:
+            if (model->source_frames)
+                model_set_region_end(model, (uint32_t)llround(fmax(0.0, job.u.fval) * model->source_frames / PER_MILLE));
+            fill_region(self, res);
             slices_changed = 1;
             break;
         case JOB_SAVE_MAP: {
@@ -1015,6 +1103,10 @@ static LV2_Worker_Status work_response(LV2_Handle instance, uint32_t size, const
         self->fb_end_pm = res->end_pm;
         self->fb_play_mode = res->play_mode;
     }
+    if (res->flags & FB_REGION) {
+        self->fb_region_start = res->region_start_pm;
+        self->fb_region_end = res->region_end_pm;
+    }
     if (res->flags & FB_MAP)
         memcpy(self->fb_map_path, res->map_path, sizeof(self->fb_map_path));
     if (res->flags & FB_LIVE)
@@ -1023,7 +1115,7 @@ static LV2_Worker_Status work_response(LV2_Handle instance, uint32_t size, const
         self->export_count++;
     if (res->flags & FB_SAVE)
         self->save_countdown = (int64_t)(self->rate * SAVE_DELAY_SECONDS);
-    self->fb_flags |= res->flags & (FB_SELECTION | FB_MAP);
+    self->fb_flags |= res->flags & (FB_SELECTION | FB_MAP | FB_REGION);
     add_garbage(self, GARBAGE_RESULT, res);
     return LV2_WORKER_SUCCESS;
 }

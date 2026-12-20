@@ -14,15 +14,16 @@ slices keep playing until released).</p>
 <h2>Pages</h2>
 
 <ul>
-  <li><strong>Sample</strong>: sample (audio file), gain (dB), tune (&plusmn;24
-  semitones, pitch and speed together), base note.</li>
+  <li><strong>Sample</strong>: sample (audio file), sample start and sample
+  end (&permil;, the region of the sample that gets sliced), base note.</li>
   <li><strong>Slice</strong>: slice mode (beats / grid / transient / manual),
   grid slices, beats, slices per beat.</li>
   <li><strong>Detect</strong>: threshold, minimum gap, detect (slice again,
   discarding hand edits).</li>
   <li><strong>Edit</strong>: slice, start, end (tenths of a percent of the
   sample), play mode (one-shot, gate, loop).</li>
-  <li><strong>View</strong>: zoom of the waveform, polyphony.</li>
+  <li><strong>Play</strong>: tune (&plusmn;24 semitones, pitch and speed
+  together), gain (dB), zoom of the waveform, polyphony.</li>
   <li><strong>Export</strong>: export SFZ, an instrument for sfizz with one
   region per slice.</li>
 </ul>
@@ -30,12 +31,16 @@ slices keep playing until released).</p>
 <h2>Tips</h2>
 
 <ul>
+  <li>The <strong>sample start and end</strong> knobs bound the region the
+  slices cover: the area outside is shaded on the waveform, slices stay
+  inside and the last one ends at the region end. Handy to play just the
+  part of a long sample you care about.</li>
   <li>Changing the slicing settings re-slices the sample until you edit a
   slice by hand. After that the edits are kept: press <strong>detect</strong>
   to slice again, or use slice mode <strong>manual</strong> to never
   re-slice.</li>
   <li>Slices stay contiguous: moving a start also moves the previous slice's
-  end, and the last slice always runs to the end of the sample.</li>
+  end, and the last slice always runs to the end of the region.</li>
   <li>Hand edits are saved with Zynthian snapshots and restored with them.</li>
   <li>Note 0 (and <em>All notes off</em>) stops every voice.</li>
 </ul>

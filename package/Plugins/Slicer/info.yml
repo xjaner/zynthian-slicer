@@ -1,13 +1,13 @@
 title: "Slicer"
-version: "0.1.0"
+version: "0.2.0"
 icon: "Art/slicer.png"
 author: "xjaner"
 license: "GPL-3.0-or-later"
 source_url: "https://github.com/xjaner/zynthian-slicer"
-size: "104 KB"
+size: "108 KB"
 content: "zynthian-plugins/lv2/slicer.lv2"
 description: "Splits an audio sample into slices played by consecutive MIDI notes.<br/>
 
-An LV2 instrument with a Zynthian widget: slice by beats, an even grid or detected transients, then edit slice starts, ends and play modes (one-shot, gate, loop). Tap a slice on the waveform to audition it. Hand edits are saved with snapshots, and the slices can be exported as an SFZ instrument for sfizz.<br/>
+An LV2 instrument with a Zynthian widget: slice the whole sample or just a region of it (sample start/end) by beats, an even grid or detected transients, then edit slice starts, ends and play modes (one-shot, gate, loop). Tap a slice on the waveform to audition it. Hand edits are saved with snapshots, and the slices can be exported as an SFZ instrument for sfizz.<br/>
 Installs a prebuilt bundle from the repository's releases; needs Zynthian with <code>zyngui:widget</code> support (Tomita). Appears in MIDI Synth &gt; Synth.
 "

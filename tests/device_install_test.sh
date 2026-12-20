@@ -63,9 +63,9 @@ rm -rf "$ENTRY"
 mkdir -p "$CATALOG/Plugins"
 cp -r "$SLICER_DIR/package/Plugins/Slicer" "$ENTRY"
 if [ -n "$PIN" ]; then
-    sed -i "s/^VERSION=\"v0.1.0\"\$/VERSION=\"$PIN\"/" "$ENTRY/Slicer.sh"
+    sed -i "s/^VERSION=\"v[^\"]*\"\$/VERSION=\"$PIN\"/" "$ENTRY/Slicer.sh"
 else
-    sed -i 's/^VERSION="v0.1.0"$/VERSION=""/' "$ENTRY/Slicer.sh"
+    sed -i 's/^VERSION="v[^"]*"$/VERSION=""/' "$ENTRY/Slicer.sh"
 fi
 echo "$ENTRY:"
 grep -E '^(PACKAGE_TYPE|GITHUB|VERSION|SYMBOL|PLUGIN_URI)=' "$ENTRY/Slicer.sh"

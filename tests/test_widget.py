@@ -173,6 +173,8 @@ LIVE = """# Zynthian Slicer slice map
 version=1
 sample=/data/loop.wav
 frames=96000
+region_start=0
+region_end=96000
 manual=1
 selected=1
 base_note=36
@@ -190,6 +192,8 @@ class HelperTests(unittest.TestCase):
         info = w.parse_live(LIVE)
         self.assertEqual(info["sample"], "/data/loop.wav")
         self.assertEqual(info["frames"], 96000)
+        self.assertEqual(info["region_start"], 0)
+        self.assertEqual(info["region_end"], 96000)
         self.assertTrue(info["manual"])
         self.assertEqual(info["selected"], 1)
         self.assertEqual(info["samplerate"], 48000)
@@ -285,6 +289,7 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(xs[:2], [100.0, 200.0])          # Selected slice edges first
         self.assertEqual(self.canvas.calls["set_marker_numbers"], ([0.0, 100.0, 200.0, 300.0], 36))
         self.assertEqual(self.canvas.calls["set_cursor_pos"], (-100,))
+        self.assertEqual(self.canvas.calls["set_crop_markers"], (0.0, 400.0))  # Whole sample
         self.assertEqual(self.widget.info, "loop.wav [2/4 loop]")
 
         # A playing slice: cursor and shading
@@ -324,6 +329,17 @@ class WidgetTests(unittest.TestCase):
         # The live file still describes loop.wav: no waveform for other.wav
         self.refresh()
         self.assertIsNone(self.widget.peaks)
+
+    def test_region_shading(self):
+        self.load()
+        self.assertEqual(self.canvas.calls["set_crop_markers"], (0.0, 400.0))
+        with open(w.live_path(42), "w") as fh:
+            fh.write(LIVE.replace("region_start=0", "region_start=24000")
+                          .replace("region_end=96000", "region_end=72000"))
+        self.widget.monitors["live_version"] = 2.0
+        self.refresh()
+        # The part of the sample outside the region is shaded
+        self.assertEqual(self.canvas.calls["set_crop_markers"], (100.0, 300.0))
 
     def test_peaks_are_reloaded_when_the_sample_comes_back(self):
         self.load()

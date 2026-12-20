@@ -44,15 +44,20 @@ webconf (or reinstall the engine list) and restart the UI.
 
 | Page   | Controls |
 |--------|----------|
-| Sample | sample (file), gain (dB), tune, base note |
+| Sample | sample (file), sample start ‰, sample end ‰, base note |
 | Slice  | slice mode (beats / grid / transient / manual), grid slices, beats, slices / beat |
 | Detect | threshold, min gap (ms), detect |
 | Edit   | slice, start ‰, end ‰, play mode |
-| View   | zoom, polyphony |
+| Play   | tune, gain (dB), zoom, polyphony |
 | Export | export SFZ |
 
 Start and end are in ‰ (tenths of a percent of the sample, 0–1000): a knob step is 1 %, or 0.1 % with
 fine adjustment. Slice *n* plays on MIDI note *base note + n*. Note 0 (and *All notes off*) stops every voice.
+
+**Sample start and end** bound the region of the sample that gets sliced: the widget shades the part
+outside it, the slices stay inside, and the last one ends at the region end — handy to play just the
+part of a long sample you care about. Changing the region re-slices the sample like the other analysis
+settings; press **detect** to re-slice after hand edits.
 
 Changing the slicing settings re-slices the sample until you edit a slice by hand. After that, the
 edits are kept: press **detect** to slice again, or use slice mode **manual** to never re-slice.
@@ -66,8 +71,9 @@ The plugin owns all the logic, so the control pages work whether or not the widg
 - **Worker thread**: loads and resamples the sample (libsndfile, libsamplerate), slices it, applies
   edits, reads and writes slice maps and exports SFZ. Each job returns a new slice table that the audio
   thread swaps in. Old buffers go back to the worker to be freed.
-- **Properties** (`patch:Set`): sample, slice, start, end, play mode, detect, export. The plugin reports
-  the real values back, so Zynthian's knobs follow the plugin (selecting a slice updates start/end).
+- **Properties** (`patch:Set`): sample, sample start, sample end, slice, start, end, play mode,
+  detect, export. The plugin reports the real values back, so Zynthian's knobs follow the plugin
+  (selecting a slice updates start/end; the region knobs follow the clamped values).
   Detect and export are reset to 0 after each press, because Zynthian never sends triggers back to 0.
   Two Zynthian quirks shape the plugin description (checked by `tests/test_ttl.py`): control input
   ports come first, because Zynthian numbers properties right after them and would overwrite later
@@ -91,6 +97,8 @@ Slice maps are small text files:
 version=1
 sample=/zynthian/zynthian-my-data/files/Audio/loop.wav
 frames=88200
+region_start=0
+region_end=88200
 manual=1
 slice=0 11025 gate
 slice=11025 35280 loop

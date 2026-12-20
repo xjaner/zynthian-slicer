@@ -99,9 +99,9 @@ def read_peaks(instance_id):
 
 def parse_live(text):
     """Parse a slice file. Returns a dict, or None if it isn't valid."""
-    info = {"sample": "", "frames": 0, "manual": False, "selected": 0,
-            "base_note": DEFAULT_BASE_NOTE, "samplerate": 0, "export": "",
-            "export_error": "", "slices": []}
+    info = {"sample": "", "frames": 0, "region_start": 0, "region_end": 0,
+            "manual": False, "selected": 0, "base_note": DEFAULT_BASE_NOTE,
+            "samplerate": 0, "export": "", "export_error": "", "slices": []}
     version = None
     for line in text.splitlines():
         if line.startswith("#") or "=" not in line:
@@ -112,7 +112,8 @@ def parse_live(text):
                 version = int(value)
             elif key in ("sample", "export", "export_error"):
                 info[key] = value
-            elif key in ("frames", "selected", "base_note", "samplerate"):
+            elif key in ("frames", "selected", "base_note", "samplerate",
+                         "region_start", "region_end"):
                 info[key] = int(value)
             elif key == "manual":
                 info["manual"] = value.strip() == "1"
@@ -419,7 +420,12 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
 
         canvas = self.widget_canvas
         if self.update_markers:
-            canvas.set_crop_markers(to_x(0), to_x(self.frames))
+            # Shade the part of the sample outside the sliced region
+            live = self.live
+            if live and live["sample"] == self.fpath and live["region_end"]:
+                canvas.set_crop_markers(to_x(live["region_start"]), to_x(live["region_end"]))
+            else:
+                canvas.set_crop_markers(to_x(0), to_x(self.frames))
             # Shade the slice the playhead is in
             if playing is not None:
                 canvas.set_loop_markers(to_x(slices[playing][0]), to_x(slices[playing][1]))
