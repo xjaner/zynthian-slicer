@@ -119,6 +119,7 @@ enum JOB {
     JOB_SET_MODE,
     JOB_SET_REGION_START,
     JOB_SET_REGION_END,
+    JOB_SET_POSITION,
     JOB_SAVE_MAP,
     JOB_EXPORT,
     JOB_FREE,
@@ -159,6 +160,7 @@ typedef struct {
 #define FB_SAVE 0x10        // Slices changed: save the slice map soon
 #define FB_TRIGGERS 0x20    // Reset the detect and export_sfz triggers
 #define FB_REGION 0x40      // Sample region (sample_start, sample_end) changed
+#define FB_POSITION 0x80     // View position (what the zoomed view centers on)
 
 typedef struct {
     Sample* sample;         // New sample, owned by the audio thread once received
@@ -171,6 +173,7 @@ typedef struct {
     int32_t play_mode;
     int32_t region_start_pm; // Sample region, in tenths of a percent
     int32_t region_end_pm;
+    int32_t position_pm;    // View position, in tenths of a percent
     char map_path[SLICER_PATH_MAX];
 } WorkResult;
 
@@ -196,6 +199,7 @@ typedef struct {
     LV2_URID p_slice_map;
     LV2_URID p_sample_start;
     LV2_URID p_sample_end;
+    LV2_URID p_position;
     LV2_URID p_slice;
     LV2_URID p_slice_start;
     LV2_URID p_slice_end;
@@ -264,6 +268,7 @@ typedef struct {
     int32_t fb_play_mode;
     int32_t fb_region_start;
     int32_t fb_region_end;
+    int32_t fb_position;
     char fb_map_path[SLICER_PATH_MAX];
 
     // Region values a snapshot restored, waiting for the restore guard
@@ -426,6 +431,18 @@ static void handle_patch_set(Slicer* self, const LV2_Atom_Object* obj) {
         return;
     }
 
+    if (key == u->p_position) {
+        // View state: order independent, clamped, no re-slicing
+        double number;
+        if (atom_number(self, value, &number)) {
+            Job job;
+            job.type = JOB_SET_POSITION;
+            job.u.fval = (float)number;
+            request(self, &job);
+        }
+        return;
+    }
+
     double number;
     if (!atom_number(self, value, &number))
         return;
@@ -506,11 +523,13 @@ static void send_feedback(Slicer* self) {
         forge_set_number(self, self->u.p_sample_start, 1, self->fb_region_start);
         forge_set_number(self, self->u.p_sample_end, 1, self->fb_region_end);
     }
+    if (self->fb_flags & FB_POSITION)
+        forge_set_number(self, self->u.p_position, 1, self->fb_position);
     if (self->fb_flags & FB_TRIGGERS) {
         forge_set_number(self, self->u.p_detect, 1, 0);
         forge_set_number(self, self->u.p_export_sfz, 1, 0);
     }
-    self->fb_flags &= ~(FB_SELECTION | FB_MAP | FB_TRIGGERS | FB_REGION);
+    self->fb_flags &= ~(FB_SELECTION | FB_MAP | FB_TRIGGERS | FB_REGION | FB_POSITION);
 }
 
 static void read_params(const Slicer* self, SliceParams* p) {
@@ -569,6 +588,7 @@ static void map_urids(LV2_URID_Map* map, Urids* u) {
     u->p_slice_map = map->map(map->handle, SLICER_URI "#slice_map");
     u->p_sample_start = map->map(map->handle, SLICER_URI "#sample_start");
     u->p_sample_end = map->map(map->handle, SLICER_URI "#sample_end");
+    u->p_position = map->map(map->handle, SLICER_URI "#position");
     u->p_slice = map->map(map->handle, SLICER_URI "#slice");
     u->p_slice_start = map->map(map->handle, SLICER_URI "#slice_start");
     u->p_slice_end = map->map(map->handle, SLICER_URI "#slice_end");
@@ -720,7 +740,7 @@ static void run(LV2_Handle instance, uint32_t frames) {
                 handle_patch_set(self, obj);
             } else if (obj->body.otype == u->patch_Get) {
                 // Report the current values on the next cycle
-                self->fb_flags |= FB_SELECTION | FB_MAP | FB_REGION;
+                self->fb_flags |= FB_SELECTION | FB_MAP | FB_REGION | FB_POSITION;
             }
         }
     }
@@ -900,17 +920,22 @@ static void save_map(Slicer* self, char* path, size_t size) {
     }
 }
 
-static void fill_selection(const Slicer* self, WorkResult* res) {
-    const Model* model = self->model;
-    res->flags |= FB_SELECTION;
+static void fill_selection(Slicer* self, WorkResult* res) {
+    Model* model = self->model;
+    res->flags |= FB_SELECTION | FB_POSITION;
     res->selected = model->selected;
     res->start_pm = res->end_pm = 0;
     res->play_mode = DEFAULT_PLAY_MODE;
+    res->position_pm = model->position_pm;
     if (model->count && model->source_frames) {
         const SliceDef* sl = &model->slices[model->selected];
         res->start_pm = (int32_t)llround(PER_MILLE * sl->start / model->source_frames);
         res->end_pm = (int32_t)llround(PER_MILLE * sl->end / model->source_frames);
         res->play_mode = sl->mode;
+        // The view follows the selected slice; the position knob overrides
+        // it until the next selection change
+        model->position_pm = (int32_t)llround(PER_MILLE * (sl->start + sl->end) / 2 / model->source_frames);
+        res->position_pm = model->position_pm;
     }
 }
 
@@ -1031,6 +1056,14 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
             fill_region(self, res);
             slices_changed = 1;
             break;
+        case JOB_SET_POSITION: {
+            // View state: store the clamped value and report it back
+            int pm = (int)lrint(job.u.fval);
+            model->position_pm = pm < 0 ? 0 : (pm > 1000 ? 1000 : pm);
+            res->position_pm = model->position_pm;
+            res->flags |= FB_POSITION;
+            break;
+        }
         case JOB_SAVE_MAP: {
             char path[SLICER_PATH_MAX];
             save_map(self, path, sizeof(path));
@@ -1107,6 +1140,8 @@ static LV2_Worker_Status work_response(LV2_Handle instance, uint32_t size, const
         self->fb_region_start = res->region_start_pm;
         self->fb_region_end = res->region_end_pm;
     }
+    if (res->flags & FB_POSITION)
+        self->fb_position = res->position_pm;
     if (res->flags & FB_MAP)
         memcpy(self->fb_map_path, res->map_path, sizeof(self->fb_map_path));
     if (res->flags & FB_LIVE)
@@ -1115,7 +1150,7 @@ static LV2_Worker_Status work_response(LV2_Handle instance, uint32_t size, const
         self->export_count++;
     if (res->flags & FB_SAVE)
         self->save_countdown = (int64_t)(self->rate * SAVE_DELAY_SECONDS);
-    self->fb_flags |= res->flags & (FB_SELECTION | FB_MAP | FB_REGION);
+    self->fb_flags |= res->flags & (FB_SELECTION | FB_MAP | FB_REGION | FB_POSITION);
     add_garbage(self, GARBAGE_RESULT, res);
     return LV2_WORKER_SUCCESS;
 }

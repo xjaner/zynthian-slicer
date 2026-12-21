@@ -132,15 +132,15 @@ typedef struct {
 
     // Feedback received on the notify port
     float fb_slice, fb_start, fb_end, fb_mode, fb_detect, fb_export;
-    float fb_region_start, fb_region_end;
+    float fb_region_start, fb_region_end, fb_position;
     int fb_count[8];
     char fb_map[1024];
     int fb_map_count;
 } Host;
 
 static LV2_URID u_patch_Set, u_patch_property, u_patch_value, u_midi, u_atom_Path, u_atom_Float, u_atom_Int,
-    u_atom_URID, u_sample, u_slice_map, u_sample_start, u_sample_end, u_slice, u_slice_start, u_slice_end,
-    u_play_mode, u_detect, u_export;
+    u_atom_URID, u_sample, u_slice_map, u_sample_start, u_sample_end, u_position, u_slice, u_slice_start,
+    u_slice_end, u_play_mode, u_detect, u_export;
 
 static LV2_Worker_Status schedule(LV2_Worker_Schedule_Handle h, uint32_t size, const void* data) {
     Host* host = h;
@@ -231,6 +231,8 @@ static void read_feedback(Host* host) {
             host->fb_region_start = v;
         else if (key == u_sample_end)
             host->fb_region_end = v;
+        else if (key == u_position)
+            host->fb_position = v;
         else if (key == u_slice_start)
             host->fb_start = v;
         else if (key == u_slice_end)
@@ -345,6 +347,7 @@ static Host* host_new(const char* plugin_path) {
     host->ports[P_AUDITION] = 0;
     host->fb_slice = host->fb_start = host->fb_end = host->fb_mode = host->fb_detect = host->fb_export = -99;
     host->fb_region_start = host->fb_region_end = -99;
+    host->fb_position = -99;
     host->desc->activate(host->handle);
     pthread_create(&host->thread, NULL, worker_thread, host);
     begin_events(host);
@@ -516,6 +519,7 @@ int main(int argc, char** argv) {
     u_slice_map = map_uri(NULL, SLICER_URI "#slice_map");
     u_sample_start = map_uri(NULL, SLICER_URI "#sample_start");
     u_sample_end = map_uri(NULL, SLICER_URI "#sample_end");
+    u_position = map_uri(NULL, SLICER_URI "#position");
     u_slice = map_uri(NULL, SLICER_URI "#slice");
     u_slice_start = map_uri(NULL, SLICER_URI "#slice_start");
     u_slice_end = map_uri(NULL, SLICER_URI "#slice_end");
@@ -540,6 +544,7 @@ int main(int argc, char** argv) {
     CHECK(live.region_start == 0 && live.region_end == 88200);
     CHECK(a->ports[P_LIVE_VERSION] > 0);
     CHECK(a->fb_slice == 0 && a->fb_start == 0 && a->fb_end == 250 && a->fb_mode == PLAY_GATE);
+    CHECK(a->fb_position == 125); // The view follows slice 0 (0..22050): centre 11025
     CHECK(live.samplerate == 44100);
 
     // The plugin published the sample's waveform for the widget
@@ -604,10 +609,16 @@ int main(int argc, char** argv) {
     read_live(a, live_dir, &live);
     CHECK(live.region_start == 0 && live.region_end == 88200 && live.ends[7] == 88200);
 
+    // Position: the knob overrides the view center, clamped
+    send_number(a, u_position, 300);
+    settle(a);
+    CHECK(a->fb_position == 300);
+
     // Select and edit
     send_number(a, u_slice, 3);
     settle(a);
     CHECK(a->fb_slice == 3 && a->fb_start == 375 && a->fb_end == 500);
+    CHECK(a->fb_position == 438); // The view followed the selection: centre of slice 3
     read_live(a, live_dir, &live);
     CHECK(live.selected == 3);
     send_number(a, u_slice, 200); // Clamped

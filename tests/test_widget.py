@@ -44,6 +44,7 @@ def install_fakes():
     zyngui = types.ModuleType("zyngui")
     config = types.ModuleType("zyngui.zynthian_gui_config")
     config.color_on = "#ff0000"
+    config.color_warn = "#ffaa00"
 
     base = types.ModuleType("zyngui.zynthian_widget_base")
 
@@ -223,12 +224,12 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(w.active_slices({}), set())
 
     def test_view_offset(self):
-        slices = w.parse_live(LIVE)["slices"]
-        self.assertEqual(w.view_offset(96000, 1, slices, 1), 0)
-        # x4 => 24000 frames shown, centred on slice 2 (48000..72000)
-        self.assertEqual(w.view_offset(96000, 4, slices, 2), 48000)
-        # Clamped at the end
-        self.assertEqual(w.view_offset(96000, 2, slices, 3), 48000)
+        self.assertEqual(w.view_offset(96000, 1, 500), 0)     # x1: the whole sample
+        # x4 => 24000 frames shown, centred on the position knob (500 per mille)
+        self.assertEqual(w.view_offset(96000, 4, 500), 36000)
+        # Centred elsewhere, clamped at both ends
+        self.assertEqual(w.view_offset(96000, 4, 0), 0)
+        self.assertEqual(w.view_offset(96000, 4, 1000), 72000)
 
     def test_slice_at(self):
         slices = w.parse_live(LIVE)["slices"]
@@ -253,7 +254,7 @@ class WidgetTests(unittest.TestCase):
     def setUp(self):
         messages.clear()
         self.ctrls = {"sample": Ctrl("/data/loop.wav"), "slice": Ctrl(1), "audition": Ctrl(0),
-                      "zoom": Ctrl(1), "gain": Ctrl(0.0)}
+                      "zoom": Ctrl(1), "gain": Ctrl(0.0), "position": Ctrl(500)}
         self.processor = types.SimpleNamespace(controllers_dict=self.ctrls)
         self.widget = w.zynthian_widget_slicer(None)
         self.widget.set_processor(self.processor)
@@ -298,13 +299,20 @@ class WidgetTests(unittest.TestCase):
         self.assertAlmostEqual(self.canvas.calls["set_cursor_pos"][0], 240.0)
         self.assertEqual(self.canvas.calls["set_loop_markers"], (200.0, 300.0))
 
-        # Zoom x4 centres on the selected slice and redraws from the peaks
+        # Zoom x4: the view centres on the position knob (375 per mille puts
+        # the selected slice back in the middle, as before)
         self.ctrls["zoom"].value = 4
+        self.ctrls["position"].value = 375
         self.refresh()
         self.assertEqual(self.widget.offset, 24000)
         wave = self.canvas.calls["set_wave_data"][0]
         self.assertAlmostEqual(wave[0], 0.0, places=4)    # x 0 shows pair 1: min -1.0
         self.assertAlmostEqual(wave[1], 50.0, places=4)
+
+        # Turning the position knob pans the zoomed view
+        self.ctrls["position"].value = 750
+        self.refresh()
+        self.assertEqual(self.widget.offset, 60000)
 
     def test_new_live_version_is_read(self):
         self.load()
@@ -342,6 +350,11 @@ class WidgetTests(unittest.TestCase):
         self.widget.monitors["live_version"] = 2.0
         self.refresh()
         self.assertEqual(self.canvas.calls["set_crop_markers"], (100.0, 300.0))
+        # The region edges are drawn as tall warning-colour lines, in front
+        # of the waveform, so moving them is visible
+        xs, colors = self.canvas.calls["set_beat_markers"]
+        self.assertEqual(xs[:2], [100.0, 300.0])
+        self.assertEqual(colors[:2], [w.audio_file.hexcolor_to_opengl("#ffaa00")] * 2)
         # And the slice markers are redrawn with it, unchanged as they are
         self.assertEqual(self.canvas.calls["set_marker_numbers"], ([0.0, 100.0, 200.0, 300.0], 36))
 

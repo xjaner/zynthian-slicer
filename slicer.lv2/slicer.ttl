@@ -22,6 +22,11 @@
 slicer:sample_group a pg:Group ;
 	lv2:symbol "sample_group" ;
 	lv2:name "Sample" ;
+	lv2:displayPriority 7 .
+
+slicer:region_group a pg:Group ;
+	lv2:symbol "region_group" ;
+	lv2:name "Region" ;
 	lv2:displayPriority 6 .
 
 slicer:slice_group a pg:Group ;
@@ -69,8 +74,8 @@ slicer:sample_start a lv2:Parameter ;
 	lv2:default 0 ;
 	lv2:minimum 0 ;
 	lv2:maximum 1000 ;
-	pg:group slicer:sample_group ;
-	lv2:displayPriority 3 .
+	pg:group slicer:region_group ;
+	lv2:displayPriority 4 .
 
 slicer:sample_end a lv2:Parameter ;
 	lv2:symbol "sample_end" ;
@@ -80,8 +85,19 @@ slicer:sample_end a lv2:Parameter ;
 	lv2:default 1000 ;
 	lv2:minimum 0 ;
 	lv2:maximum 1000 ;
-	pg:group slicer:sample_group ;
-	lv2:displayPriority 2 .
+	pg:group slicer:region_group ;
+	lv2:displayPriority 3 .
+
+slicer:position a lv2:Parameter ;
+	lv2:symbol "position" ;
+	rdfs:label "position ‰" ;
+	rdfs:comment "What the zoomed waveform view centers on, in tenths of a percent of the sample (no effect at zoom x1)" ;
+	rdfs:range atom:Int ;
+	lv2:default 500 ;
+	lv2:minimum 0 ;
+	lv2:maximum 1000 ;
+	pg:group slicer:play_group ;
+	lv2:displayPriority 1 .
 
 slicer:slice_map a lv2:Parameter ;
 	lv2:symbol "slice_map" ;
@@ -181,7 +197,7 @@ slicer:export_sfz a lv2:Parameter ;
 	# Control input ports come first: Zynthian numbers properties right after
 	# the quantity of control input ports, so a control input port with a
 	# higher index would be overwritten by a property.
-	patch:writable slicer:sample , slicer:slice_map , slicer:sample_start , slicer:sample_end ,
+	patch:writable slicer:sample , slicer:slice_map , slicer:sample_start , slicer:sample_end , slicer:position ,
 	               slicer:detect , slicer:slice ,
 	               slicer:slice_start , slicer:slice_end , slicer:play_mode , slicer:export_sfz ;
 	lv2:port [
@@ -216,7 +232,7 @@ slicer:export_sfz a lv2:Parameter ;
 		lv2:minimum 1 ;
 		lv2:maximum 127 ;
 		pg:group slicer:sample_group ;
-		lv2:displayPriority 1
+		lv2:displayPriority 3
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
 		lv2:index 3 ;
@@ -226,8 +242,8 @@ slicer:export_sfz a lv2:Parameter ;
 		lv2:default 16 ;
 		lv2:minimum 1 ;
 		lv2:maximum 16 ;
-		pg:group slicer:play_group ;
-		lv2:displayPriority 1
+		pg:group slicer:sample_group ;
+		lv2:displayPriority 2
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
 		lv2:index 4 ;

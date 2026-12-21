@@ -136,15 +136,13 @@ def active_slices(monitors):
     return active
 
 
-def view_offset(frames, zoom, slices, selected):
-    """First frame shown: centred on the selected slice when zoomed in."""
+def view_offset(frames, zoom, position):
+    """First frame shown: the window is centred on the position knob (per
+    mille of the sample) when zoomed in."""
     if not frames or zoom <= 1:
         return 0
     view = max(1, frames // zoom)
-    offset = 0
-    if 0 <= selected < len(slices):
-        start, end = slices[selected][:2]
-        offset = (start + end) // 2 - view // 2
+    offset = position * frames // 1000 - view // 2
     return max(0, min(offset, frames - view))
 
 
@@ -203,6 +201,7 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         self.signature = None       # What the markers were last drawn for
         self.auditioning = False
         self.active_marker_color = audio_file.hexcolor_to_opengl(zynthian_gui_config.color_on)
+        self.region_marker_color = audio_file.hexcolor_to_opengl(zynthian_gui_config.color_warn)
 
     def set_processor(self, processor):
         zynthian_widget_base.zynthian_widget_base.set_processor(self, processor)
@@ -385,7 +384,7 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         monitors = self.monitors or {}
 
         zoom = max(1, int(self._ctrl("zoom", 1)))
-        offset = view_offset(self.frames, zoom, slices, selected)
+        offset = view_offset(self.frames, zoom, int(self._ctrl("position", 500)))
         vzoom = pow(1.26, float(self._ctrl("gain", 0.0)))
         if zoom != self.zoom or offset != self.offset or vzoom != self.vzoom:
             self.zoom = zoom
@@ -438,8 +437,18 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
                 canvas.reset_loop_markers()
             capacity = canvas.layout.markers_count // 2 if canvas.layout else 0
             markers, starts = boundary_markers(slices, selected, active, to_x, capacity)
+            # The region edges, when they aren't the outer slice boundaries:
+            # tall warning-colour lines, so moving them is always visible
+            if region and slices:
+                edges = []
+                if region[0] != slices[0][0]:
+                    edges.append((to_x(region[0]), "region"))
+                if region[1] != slices[-1][1]:
+                    edges.append((to_x(region[1]), "region"))
+                if edges:
+                    markers = (edges + markers)[:max(0, capacity)]
             colors = {"selected": self.bmarker_color1, "active": self.active_marker_color,
-                      "normal": self.bmarker_color2}
+                      "normal": self.bmarker_color2, "region": self.region_marker_color}
             canvas.set_beat_markers([x for x, _ in markers], [colors[kind] for _, kind in markers])
             # Number each slice with its MIDI note
             base_note = self.live["base_note"] if self.live else DEFAULT_BASE_NOTE

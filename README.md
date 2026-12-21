@@ -44,11 +44,12 @@ webconf (or reinstall the engine list) and restart the UI.
 
 | Page   | Controls |
 |--------|----------|
-| Sample | sample (file), sample start ‰, sample end ‰, base note |
+| Sample | sample (file), base note, polyphony |
+| Region | sample start ‰, sample end ‰ |
 | Slice  | slice mode (beats / grid / transient / manual), grid slices, beats, slices / beat |
 | Detect | threshold, min gap (ms), detect |
 | Edit   | slice, start ‰, end ‰, play mode |
-| Play   | tune, gain (dB), zoom, polyphony |
+| Play   | tune, gain (dB), zoom, position ‰ |
 | Export | export SFZ |
 
 Start and end are in ‰ (tenths of a percent of the sample, 0–1000): a knob step is 1 %, or 0.1 % with
@@ -57,7 +58,16 @@ fine adjustment. Slice *n* plays on MIDI note *base note + n*. Note 0 (and *All 
 **Sample start and end** bound the region of the sample that gets sliced: the widget shades the part
 outside it, the slices stay inside, and the last one ends at the region end — handy to play just the
 part of a long sample you care about. Changing the region re-slices the sample like the other analysis
-settings; press **detect** to re-slice after hand edits.
+settings; press **detect** to re-slice after hand edits. The edges of a region that doesn't line up
+with the outer slices are drawn as amber lines, so moving them is always visible.
+
+**Position** centers the zoomed waveform view, in ‰ — panning across a long file at zoom ×2…×128.
+Selecting a slice moves the position to it (so zooming in keeps the selected slice centered, as
+before); turning the knob pans the view until the next selection change.
+
+Note that the Sample page shows Zynthian's standard audio-file preview (any page with the file
+selector does); the Slicer widget — waveform with slices, region and playhead — appears on the
+other pages.
 
 Changing the slicing settings re-slices the sample until you edit a slice by hand. After that, the
 edits are kept: press **detect** to slice again, or use slice mode **manual** to never re-slice.

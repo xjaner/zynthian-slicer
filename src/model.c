@@ -233,6 +233,7 @@ void model_init(Model* model) {
     model->params.threshold = 50.0f;
     model->params.min_gap_ms = 50.0f;
     model->params.base_note = DEFAULT_BASE_NOTE;
+    model->position_pm = 500;
 }
 
 void model_free(Model* model) {

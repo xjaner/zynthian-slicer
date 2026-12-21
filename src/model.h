@@ -68,6 +68,11 @@ typedef struct {
 
     SliceParams params;
 
+    // View state: what the zoomed waveform view centers on, in tenths of a
+    // percent. Follows the selected slice; the position knob overrides it
+    // until the next selection change. No effect on the audio.
+    int position_pm;
+
     // Slice map received before its sample was loaded
     int has_pending_map;
     SliceMap pending_map;
