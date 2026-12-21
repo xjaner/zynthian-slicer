@@ -332,14 +332,18 @@ class WidgetTests(unittest.TestCase):
 
     def test_region_shading(self):
         self.load()
+        self.refresh()  # Consume the first-update redraw: steady state now
         self.assertEqual(self.canvas.calls["set_crop_markers"], (0.0, 400.0))
+        # The region moves without the slices changing (hand edits, manual
+        # mode): the shading must follow anyway
         with open(w.live_path(42), "w") as fh:
             fh.write(LIVE.replace("region_start=0", "region_start=24000")
                           .replace("region_end=96000", "region_end=72000"))
         self.widget.monitors["live_version"] = 2.0
         self.refresh()
-        # The part of the sample outside the region is shaded
         self.assertEqual(self.canvas.calls["set_crop_markers"], (100.0, 300.0))
+        # And the slice markers are redrawn with it, unchanged as they are
+        self.assertEqual(self.canvas.calls["set_marker_numbers"], ([0.0, 100.0, 200.0, 300.0], 36))
 
     def test_peaks_are_reloaded_when_the_sample_comes_back(self):
         self.load()

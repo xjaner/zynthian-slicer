@@ -412,8 +412,14 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         playhead = monitors.get("playhead", -1.0)
         playhead_frame = int(playhead * self.frames) if playhead is not None and playhead >= 0 else None
         playing = slice_at(slices, playhead_frame) if playhead_frame is not None else None
+        # The drawn region: the crop shading must follow it, also when the
+        # slices didn't change (hand edits, manual mode)
+        live = self.live
+        region = ((live["region_start"], live["region_end"])
+                  if live and live["sample"] == self.fpath and live["region_end"] else None)
 
-        signature = (tuple(slices), selected, tuple(sorted(active)), playing, self.zoom, self.offset, self.width)
+        signature = (tuple(slices), selected, tuple(sorted(active)), playing,
+                     self.zoom, self.offset, self.width, region)
         if signature != self.signature:
             self.signature = signature
             self.update_markers = True
@@ -421,9 +427,8 @@ class zynthian_widget_slicer(audio_file.zynthian_widget_audio_file):
         canvas = self.widget_canvas
         if self.update_markers:
             # Shade the part of the sample outside the sliced region
-            live = self.live
-            if live and live["sample"] == self.fpath and live["region_end"]:
-                canvas.set_crop_markers(to_x(live["region_start"]), to_x(live["region_end"]))
+            if region:
+                canvas.set_crop_markers(to_x(region[0]), to_x(region[1]))
             else:
                 canvas.set_crop_markers(to_x(0), to_x(self.frames))
             # Shade the slice the playhead is in
